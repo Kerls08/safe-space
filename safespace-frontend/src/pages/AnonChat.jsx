@@ -759,18 +759,13 @@ export default function AnonChat() {
   };
 
   // Accept outreach invite (Student)
-  const handleAcceptInvite = async () => {
-    if (!activeSessionId) return;
     const handleAcceptInvite = async (overrideSid) => {
       const sid = typeof overrideSid === 'string' && overrideSid ? overrideSid : activeSessionId;
       if (!sid) return;
       try {
-        await chatApi.acceptInvite(activeSessionId);
         await chatApi.acceptInvite(sid);
         setActiveSessionId(sid);
         loadSessions();
-        // Reload session
-        const updated = await chatApi.getSession(activeSessionId);
         const updated = await chatApi.getSession(sid);
         setActiveSession(updated);
       } catch (err) {
@@ -778,9 +773,6 @@ export default function AnonChat() {
       }
     };
 
-    // Decline outreach invite (Student)
-    const handleDeclineInvite = async () => {
-      if (!activeSessionId) return;
       // Open low-pressure decline & alternative support options (Student)
       const handleDeclineInvite = (overrideSid) => {
         const sid = typeof overrideSid === 'string' && overrideSid ? overrideSid : activeSessionId;
@@ -793,28 +785,23 @@ export default function AnonChat() {
         });
       };
 
-      const handleConfirmDeclineChoice = async (destination = 'stay') => {
-        const sid = declineOptionsModal.sessionId || activeSessionId;
-        if (!sid || declineOptionsModal.submitting) return;
-        setDeclineOptionsModal((prev) => ({ ...prev, submitting: true }));
-        try {
-          await chatApi.declineInvite(activeSessionId);
-          loadSessions();
-          const updated = await chatApi.getSession(activeSessionId);
-          setActiveSession(updated);
-          setDeclineHotlineModalOpen(true);
-          await chatApi.declineInvite(sid, declineOptionsModal.reason);
-          await loadSessions();
-          if (sid === activeSessionId) {
-            const updated = await chatApi.getSession(sid).catch(() => null);
-            if (updated) setActiveSession(updated);
-          }
-          setDeclineOptionsModal({
-            open: false,
-            sessionId: null,
-            reason: 'Prefers to vent only',
-            submitting: false
-          });
+          const handleConfirmDeclineChoice = async (destination = 'stay') => {
+            const sid = declineOptionsModal.sessionId || activeSessionId;
+            if (!sid || declineOptionsModal.submitting) return;
+            setDeclineOptionsModal((prev) => ({ ...prev, submitting: true }));
+            try {
+              await chatApi.declineInvite(sid, declineOptionsModal.reason);
+              await loadSessions();
+              if (sid === activeSessionId) {
+                const updated = await chatApi.getSession(sid).catch(() => null);
+                if (updated) setActiveSession(updated);
+              }
+              setDeclineOptionsModal({
+                open: false,
+                sessionId: null,
+                reason: 'Prefers to vent only',
+                submitting: false
+              });
 
           if (destination === 'calm') {
             navigate('/rant-board?tab=calm');
@@ -890,7 +877,6 @@ export default function AnonChat() {
           }
           return (s.unreadCount || 0) > 0;
         } else if (filterTab === 'checkin') {
-          if (s.status !== 'INVITED' && !(s.topic && s.topic.includes('Outreach'))) return false;
           if (s.status !== 'INVITED' && s.status !== 'CARE_PACKAGE' && !(s.topic && s.topic.includes('Outreach'))) return false;
         } else if (filterTab === 'waiting' && isProfessional) {
           if (s.status !== 'WAITING') return false;
@@ -1538,801 +1524,807 @@ export default function AnonChat() {
                   )}
 
                   {/* Message Bubbles */}
-                  {!(activeSession?.status === 'INVITED' && !isProfessional) && messages.map((m, idx) => {
-                    {
-                      !(activeSession?.status === 'INVITED' && !isProfessional) &&
-                      !(activeSession?.status === 'CARE_PACKAGE' && !isProfessional) &&
-                      messages.map((m, idx) => {
-                        const isMine = isProfessional ? m.senderType === 'professional' : m.senderType === 'student';
-                        const isSystem = m.senderType === 'system';
-                        const initials = m.senderType === 'student'
-                          ? getStudentInitials(activeSession?.studentPseudonym)
-                          : (activeSession?.professionalName ? getProfessionalInitials(activeSession.professionalName) : 'GC');
+                          {
+                            !(activeSession?.status === 'INVITED' && !isProfessional) &&
+                            !(activeSession?.status === 'CARE_PACKAGE' && !isProfessional) &&
+                            messages.map((m, idx) => {
+                              const isMine = isProfessional ? m.senderType === 'professional' : m.senderType === 'student';
+                              const isSystem = m.senderType === 'system';
+                              const initials = m.senderType === 'student'
+                                ? getStudentInitials(activeSession?.studentPseudonym)
+                                : (activeSession?.professionalName ? getProfessionalInitials(activeSession.professionalName) : 'GC');
 
-                        if (isSystem) {
-                          const isCrisisFallback = m.content && (m.content.includes('1553') || m.content.includes('Crisis') || m.content.includes('distress'));
-                          const isJoinNotice = m.content && (m.content.includes('joined the conversation') || m.content.includes('joined the chat'));
-                          return (
-                            <div key={idx} className={`system-notice-wrapper ${isCrisisFallback ? 'crisis-notice' : isJoinNotice ? 'join-notice' : ''}`}>
-                              <div className="system-notice-card">
-                                <div className="system-notice-header">
-                                  <i className={isCrisisFallback ? "fas fa-shield-heart" : isJoinNotice ? "fas fa-user-check" : "fas fa-circle-info"}></i>
-                                  <span className="system-notice-title">
-                                    {isCrisisFallback ? 'Crisis Support Notice' : isJoinNotice ? 'Counselor Connected' : 'System Notice'}
-                                  </span>
-                                  <span className="system-notice-time">{formatTime(m.sentAt || m.timestamp)}</span>
-                                </div>
-                                <div className="system-notice-body">
-                                  {renderTextWithClickableHotlines(m.content)}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        }
+                              if (isSystem) {
+                                const isCrisisFallback = m.content && (m.content.includes('1553') || m.content.includes('Crisis') || m.content.includes('distress'));
+                                const isJoinNotice = m.content && (m.content.includes('joined the conversation') || m.content.includes('joined the chat'));
+                                return (
+                                  <div key={idx} className={`system-notice-wrapper ${isCrisisFallback ? 'crisis-notice' : isJoinNotice ? 'join-notice' : ''}`}>
+                                    <div className="system-notice-card">
+                                      <div className="system-notice-header">
+                                        <i className={isCrisisFallback ? "fas fa-shield-heart" : isJoinNotice ? "fas fa-user-check" : "fas fa-circle-info"}></i>
+                                        <span className="system-notice-title">
+                                          {isCrisisFallback ? 'Crisis Support Notice' : isJoinNotice ? 'Counselor Connected' : 'System Notice'}
+                                        </span>
+                                        <span className="system-notice-time">{formatTime(m.sentAt || m.timestamp)}</span>
+                                      </div>
+                                      <div className="system-notice-body">
+                                        {renderTextWithClickableHotlines(m.content)}
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              }
 
-                        // Recipient details for Messenger seen status badge
-                        const recipientName = isProfessional
-                          ? (activeSession?.studentPseudonym || 'Student')
-                          : (activeSession?.professionalName || activeSession?.counselorName || 'Counselor');
-                        const recipientInitials = isProfessional
-                          ? getStudentInitials(activeSession?.studentPseudonym)
-                          : (activeSession?.professionalName ? getProfessionalInitials(activeSession.professionalName) : 'GC');
+                              // Recipient details for Messenger seen status badge
+                              const recipientName = isProfessional
+                                ? (activeSession?.studentPseudonym || 'Student')
+                                : (activeSession?.professionalName || activeSession?.counselorName || 'Counselor');
+                              const recipientInitials = isProfessional
+                                ? getStudentInitials(activeSession?.studentPseudonym)
+                                : (activeSession?.professionalName ? getProfessionalInitials(activeSession.professionalName) : 'GC');
 
-                        let msgStatus = 'sent';
-                        let statusLabel = 'Sent';
-                        let statusTooltip = 'Sent: Stored on server';
+                              let msgStatus = 'sent';
+                              let statusLabel = 'Sent';
+                              let statusTooltip = 'Sent: Stored on server';
 
-                        if (m.isSending) {
-                          msgStatus = 'sending';
-                          statusLabel = 'Sending...';
-                          statusTooltip = 'Sending message...';
-                        } else if (m.read) {
-                          msgStatus = 'seen';
-                          statusLabel = 'Seen';
-                          statusTooltip = `Seen by ${recipientName}`;
-                        } else if (m.delivered) {
-                          msgStatus = 'delivered';
-                          statusLabel = 'Delivered';
-                          statusTooltip = `Delivered to ${recipientName}`;
-                        } else {
-                          msgStatus = 'sent';
-                          statusLabel = 'Sent';
-                          statusTooltip = 'Sent to server • Waiting for recipient to connect';
-                        }
+                              if (m.isSending) {
+                                msgStatus = 'sending';
+                                statusLabel = 'Sending...';
+                                statusTooltip = 'Sending message...';
+                              } else if (m.read) {
+                                msgStatus = 'seen';
+                                statusLabel = 'Seen';
+                                statusTooltip = `Seen by ${recipientName}`;
+                              } else if (m.delivered) {
+                                msgStatus = 'delivered';
+                                statusLabel = 'Delivered';
+                                statusTooltip = `Delivered to ${recipientName}`;
+                              } else {
+                                msgStatus = 'sent';
+                                statusLabel = 'Sent';
+                                statusTooltip = 'Sent to server • Waiting for recipient to connect';
+                              }
 
-                        return (
-                          <div
-                            key={idx}
-                            className={`message ${isMine ? 'student' : 'professional'}`}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              handleOpenOptionsModal(activeSession, m.content || m.text);
-                            }}
-                          >
-                            <div className="message-avatar">{initials}</div>
-                            <div className="message-content">
-                              <div className="message-bubble">{m.content || m.text}</div>
-                              <div className="message-meta">
-                                <span>{m.senderName || m.sender}</span>
-                                <span>•</span>
-                                <span>{formatTime(m.sentAt || m.timestamp)}</span>
-                                {isMine && (
-                                  <>
-                                    <span>•</span>
-                                    <span className={`msg-status-indicator ${msgStatus}`} title={statusTooltip} aria-label={statusTooltip}>
-                                      {msgStatus === 'sending' && (
+                              return (
+                                <div
+                                  key={idx}
+                                  className={`message ${isMine ? 'student' : 'professional'}`}
+                                  onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    handleOpenOptionsModal(activeSession, m.content || m.text);
+                                  }}
+                                >
+                                  <div className="message-avatar">{initials}</div>
+                                  <div className="message-content">
+                                    <div className="message-bubble">{m.content || m.text}</div>
+                                    <div className="message-meta">
+                                      <span>{m.senderName || m.sender}</span>
+                                      <span>•</span>
+                                      <span>{formatTime(m.sentAt || m.timestamp)}</span>
+                                      {isMine && (
                                         <>
-                                          <i className="far fa-clock msg-status-icon sending"></i>
-                                          <span className="status-label">{statusLabel}</span>
+                                          <span>•</span>
+                                          <span className={`msg-status-indicator ${msgStatus}`} title={statusTooltip} aria-label={statusTooltip}>
+                                            {msgStatus === 'sending' && (
+                                              <>
+                                                <i className="far fa-clock msg-status-icon sending"></i>
+                                                <span className="status-label">{statusLabel}</span>
+                                              </>
+                                            )}
+                                            {msgStatus === 'sent' && (
+                                              <i className="fas fa-check msg-status-icon sent" title="Sent"></i>
+                                            )}
+                                            {msgStatus === 'delivered' && (
+                                              <i className="fas fa-check-double msg-status-icon delivered" title="Delivered"></i>
+                                            )}
+                                            {msgStatus === 'seen' && (
+                                              <>
+                                                <i className="fas fa-check-double msg-status-icon seen" title={`Seen by ${recipientName}`}></i>
+                                                <span className="status-label seen">Seen</span>
+                                              </>
+                                            )}
+                                          </span>
                                         </>
                                       )}
-                                      {msgStatus === 'sent' && (
-                                        <i className="fas fa-check msg-status-icon sent" title="Sent"></i>
-                                      )}
-                                      {msgStatus === 'delivered' && (
-                                        <i className="fas fa-check-double msg-status-icon delivered" title="Delivered"></i>
-                                      )}
-                                      {msgStatus === 'seen' && (
-                                        <>
-                                          <i className="fas fa-check-double msg-status-icon seen" title={`Seen by ${recipientName}`}></i>
-                                          <span className="status-label seen">Seen</span>
-                                        </>
-                                      )}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })
-                    }
-                    <div ref={messagesEndRef} />
-            </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                    })}
+                <div ref={messagesEndRef} />
+              </div>
 
                 {/* Jump to Recent Messages floating pill */}
-                {!(activeSession?.status === 'INVITED' && !isProfessional) && showScrollBottomBtn && (
+            {!(activeSession?.status === 'INVITED' && !isProfessional) && showScrollBottomBtn && (
+              <button
+                type="button"
+                className="chat-jump-latest-btn"
+                id="jumpToLatestBtn"
+                onClick={() => scrollToBottom('smooth')}
+                title="Scroll down to latest messages"
+              >
+                <i className="fas fa-chevron-down"></i>
+                <span>Recent messages</span>
+              </button>
+            )}
+
+            {/* Input Composer (Active Sessions) */}
+            {activeSession?.status === 'ACTIVE' || (activeSession?.status === 'WAITING' && !isProfessional) ? (
+              <div className="chat-input-area" id="chatInputArea">
+                <div className="chat-input-container">
+                  <textarea
+                    id="messageInput"
+                    placeholder="Type your message..."
+                    rows={1}
+                    value={messageText}
+                    onChange={(e) => setMessageText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        handleSendMessage();
+                      }
+                    }}
+                  />
                   <button
                     type="button"
-                    className="chat-jump-latest-btn"
-                    id="jumpToLatestBtn"
-                    onClick={() => scrollToBottom('smooth')}
-                    title="Scroll down to latest messages"
+                    className="send-btn"
+                    id="sendBtn"
+                    onClick={() => handleSendMessage()}
+                    title="Send"
+                    disabled={isSending || !messageText.trim()}
                   >
-                    <i className="fas fa-chevron-down"></i>
-                    <span>Recent messages</span>
+                    <i className="fas fa-paper-plane"></i>
                   </button>
-                )}
+                </div>
+                <div className="chat-input-note">
+                  <i className="fas fa-shield-halved"></i>
+                  {isProfessional
+                    ? 'Confidential counseling session • Student pseudonymity and clinical privacy standards apply.'
+                    : 'Confidential session • Your student credentials remain decoupled and anonymous.'}
+                </div>
+              </div>
+            ) : null}
 
-                {/* Input Composer (Active Sessions) */}
-                {activeSession?.status === 'ACTIVE' || (activeSession?.status === 'WAITING' && !isProfessional) ? (
-                  <div className="chat-input-area" id="chatInputArea">
-                    <div className="chat-input-container">
-                      <textarea
-                        id="messageInput"
-                        placeholder="Type your message..."
-                        rows={1}
-                        value={messageText}
-                        onChange={(e) => setMessageText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            handleSendMessage();
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="send-btn"
-                        id="sendBtn"
-                        onClick={() => handleSendMessage()}
-                        title="Send"
-                        disabled={isSending || !messageText.trim()}
-                      >
-                        <i className="fas fa-paper-plane"></i>
-                      </button>
-                    </div>
-                    <div className="chat-input-note">
-                      <i className="fas fa-shield-halved"></i>
-                      {isProfessional
-                        ? 'Confidential counseling session • Student pseudonymity and clinical privacy standards apply.'
-                        : 'Confidential session • Your student credentials remain decoupled and anonymous.'}
-                    </div>
-                  </div>
-                ) : null}
-
-                {/* Closed Session Bar */}
-                {(activeSession?.status === 'CLOSED' || activeSession?.status === 'DECLINED') && (
-                  <div className="chat-closed-bar" id="chatClosedBar" style={{ display: 'flex' }}>
-                    <i className="fas fa-lock"></i> This session has been closed.
-                    <i className="fas fa-lock"></i>{' '}
-                    {activeSession?.status === 'DECLINED'
-                      ? 'Live check-in declined. Self-guided Calm-Down Kit and campus resources remain available anytime.'
-                      : 'This session has been closed.'}
-                  </div>
-                )}
+            {/* Closed Session Bar */}
+            {(activeSession?.status === 'CLOSED' || activeSession?.status === 'DECLINED') && (
+              <div className="chat-closed-bar" id="chatClosedBar" style={{ display: 'flex' }}>
+                <i className="fas fa-lock"></i>{' '}
+                {activeSession?.status === 'DECLINED'
+                  ? 'Live check-in declined. Self-guided Calm-Down Kit and campus resources remain available anytime.'
+                  : 'This session has been closed.'}
               </div>
             )}
-          </main>
+        </div>
+      )
+    }
+          </main >
 
-          {/* New Chat Modal (Student) */}
-          {newChatModalOpen && (
-            <div className="modal-overlay" id="newSessionModal" style={{ display: 'flex' }}>
-              <div className="chat-modal">
-                <div className="chat-modal-header">
-                  <h3>New Conversation</h3>
-                  <button
-                    type="button"
-                    className="chat-modal-close"
-                    onClick={() => setNewChatModalOpen(false)}
-                    title="Close"
-                    aria-label="Close"
-                  >
-                    <i className="fas fa-xmark"></i>
-                  </button>
-                </div>
-                <div className="chat-modal-body">
-                  <div className="form-group">
-                    <label className="form-label">Pseudonym (optional)</label>
-                    <input
-                      className="form-input"
-                      id="modalPseudonym"
-                      placeholder="e.g. SoftSky-2342 or leave blank for auto"
-                      value={modalPseudonym}
-                      onChange={(e) => setModalPseudonym(e.target.value)}
-                    />
-                  </div>
+    {/* New Chat Modal (Student) */ }
+  {
+    newChatModalOpen && (
+      <div className="modal-overlay" id="newSessionModal" style={{ display: 'flex' }}>
+        <div className="chat-modal">
+          <div className="chat-modal-header">
+            <h3>New Conversation</h3>
+            <button
+              type="button"
+              className="chat-modal-close"
+              onClick={() => setNewChatModalOpen(false)}
+              title="Close"
+              aria-label="Close"
+            >
+              <i className="fas fa-xmark"></i>
+            </button>
+          </div>
+          <div className="chat-modal-body">
+            <div className="form-group">
+              <label className="form-label">Pseudonym (optional)</label>
+              <input
+                className="form-input"
+                id="modalPseudonym"
+                placeholder="e.g. SoftSky-2342 or leave blank for auto"
+                value={modalPseudonym}
+                onChange={(e) => setModalPseudonym(e.target.value)}
+              />
+            </div>
 
-                  <div className="form-group">
-                    <label className="form-label">What would you like to talk about?</label>
-                    <textarea
-                      className="form-input"
-                      id="modalTopic"
-                      placeholder="Describe what's on your mind or what you'd like to vent about..."
-                      rows={3}
-                      value={modalTopic}
-                      onChange={(e) => setModalTopic(e.target.value)}
-                    />
-                  </div>
+            <div className="form-group">
+              <label className="form-label">What would you like to talk about?</label>
+              <textarea
+                className="form-input"
+                id="modalTopic"
+                placeholder="Describe what's on your mind or what you'd like to vent about..."
+                rows={3}
+                value={modalTopic}
+                onChange={(e) => setModalTopic(e.target.value)}
+              />
+            </div>
 
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">How are you feeling?</label>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
-                      <select
-                        className="form-input"
-                        id="modalEmotion"
-                        value={modalEmotion}
-                        onChange={(e) => setModalEmotion(e.target.value)}
-                      >
-                        <option value="Neutral">Neutral</option>
-                        <option value="Anxious">Anxious</option>
-                        <option value="Sad">Sad</option>
-                        <option value="Angry">Angry</option>
-                        <option value="Lonely">Lonely</option>
-                        <option value="Frustrated">Frustrated</option>
-                        <option value="Relieved">Relieved</option>
-                        <option value="Happy">Happy</option>
-                      </select>
-                      <select
-                        className="form-input"
-                        id="modalEnergy"
-                        value={modalEnergy}
-                        onChange={(e) => setModalEnergy(e.target.value)}
-                      >
-                        <option value="1">Energy: 1 (Very Low)</option>
-                        <option value="2">Energy: 2</option>
-                        <option value="3">Energy: 3</option>
-                        <option value="4">Energy: 4</option>
-                        <option value="5">Energy: 5 (Moderate)</option>
-                        <option value="6">Energy: 6</option>
-                        <option value="7">Energy: 7</option>
-                        <option value="8">Energy: 8</option>
-                        <option value="9">Energy: 9</option>
-                        <option value="10">Energy: 10 (Very High)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="privacy-note">
-                    <i className="fas fa-lock"></i>
-                    <span>Your real identity is never stored. Only your chosen pseudonym is visible to the counselor, and conversations remain completely confidential.</span>
-                  </div>
-                </div>
-
-                <div className="chat-modal-footer">
-                  <button type="button" className="btn btn-ghost" onClick={() => setNewChatModalOpen(false)}>
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    id="modalCreateBtn"
-                    onClick={handleCreateSession}
-                    disabled={isCreatingSession}
-                  >
-                    {isCreatingSession ? (
-                      <>
-                        <i className="fas fa-spinner fa-spin"></i> Connecting...
-                      </>
-                    ) : (
-                      <>
-                        <i className="fas fa-paper-plane"></i> Start Chat
-                      </>
-                    )}
-                  </button>
-                </div>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">How are you feeling?</label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                <select
+                  className="form-input"
+                  id="modalEmotion"
+                  value={modalEmotion}
+                  onChange={(e) => setModalEmotion(e.target.value)}
+                >
+                  <option value="Neutral">Neutral</option>
+                  <option value="Anxious">Anxious</option>
+                  <option value="Sad">Sad</option>
+                  <option value="Angry">Angry</option>
+                  <option value="Lonely">Lonely</option>
+                  <option value="Frustrated">Frustrated</option>
+                  <option value="Relieved">Relieved</option>
+                  <option value="Happy">Happy</option>
+                </select>
+                <select
+                  className="form-input"
+                  id="modalEnergy"
+                  value={modalEnergy}
+                  onChange={(e) => setModalEnergy(e.target.value)}
+                >
+                  <option value="1">Energy: 1 (Very Low)</option>
+                  <option value="2">Energy: 2</option>
+                  <option value="3">Energy: 3</option>
+                  <option value="4">Energy: 4</option>
+                  <option value="5">Energy: 5 (Moderate)</option>
+                  <option value="6">Energy: 6</option>
+                  <option value="7">Energy: 7</option>
+                  <option value="8">Energy: 8</option>
+                  <option value="9">Energy: 9</option>
+                  <option value="10">Energy: 10 (Very High)</option>
+                </select>
               </div>
             </div>
-          )}
 
-          {/* End Session Modal */}
-          {endSessionModalOpen && (
-            <div className="modal-overlay" id="endSessionConfirmModal" style={{ display: 'flex' }}>
-              <div className="chat-modal modal-sm">
-                <div className="chat-modal-header">
-                  <h3>{isProfessional ? 'Conclude Session?' : 'End This Conversation?'}</h3>
-                  <button
-                    type="button"
-                    className="chat-modal-close"
-                    onClick={() => setEndSessionModalOpen(false)}
-                    aria-label="Close"
-                  >
-                    <i className="fas fa-xmark"></i>
-                  </button>
-                </div>
-                <div className="chat-modal-body" style={{ textAlign: 'center', paddingTop: '0.4rem' }}>
-                  <p className="modal-description">
-                    {isProfessional
-                      ? 'Are you ready to conclude this counseling consultation? The room will be archived and marked as completed in the queue.'
-                      : 'Are you ready to conclude your counseling session? This will complete the room and archive it.'}
-                  </p>
-                  <div className="modal-callout-box">
-                    <i className="fas fa-circle-info"></i>
-                    <div>
-                      <strong>Need a break?</strong> You don't have to conclude the chat. You can leave the room open and return anytime from your queue.
-                    </div>
-                  </div>
-                </div>
-                <div className="chat-modal-footer">
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setEndSessionModalOpen(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-end-session-confirm"
-                    id="btnExecuteEndSession"
-                    onClick={handleExecuteEndSession}
-                  >
-                    <i className="fas fa-arrow-right-from-bracket"></i> {isProfessional ? 'Conclude Session' : 'End Conversation'}
-                  </button>
-                </div>
+            <div className="privacy-note">
+              <i className="fas fa-lock"></i>
+              <span>Your real identity is never stored. Only your chosen pseudonym is visible to the counselor, and conversations remain completely confidential.</span>
+            </div>
+          </div>
+
+          <div className="chat-modal-footer">
+            <button type="button" className="btn btn-ghost" onClick={() => setNewChatModalOpen(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              id="modalCreateBtn"
+              onClick={handleCreateSession}
+              disabled={isCreatingSession}
+            >
+              {isCreatingSession ? (
+                <>
+                  <i className="fas fa-spinner fa-spin"></i> Connecting...
+                </>
+              ) : (
+                <>
+                  <i className="fas fa-paper-plane"></i> Start Chat
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  {/* End Session Modal */ }
+  {
+    endSessionModalOpen && (
+      <div className="modal-overlay" id="endSessionConfirmModal" style={{ display: 'flex' }}>
+        <div className="chat-modal modal-sm">
+          <div className="chat-modal-header">
+            <h3>{isProfessional ? 'Conclude Session?' : 'End This Conversation?'}</h3>
+            <button
+              type="button"
+              className="chat-modal-close"
+              onClick={() => setEndSessionModalOpen(false)}
+              aria-label="Close"
+            >
+              <i className="fas fa-xmark"></i>
+            </button>
+          </div>
+          <div className="chat-modal-body" style={{ textAlign: 'center', paddingTop: '0.4rem' }}>
+            <p className="modal-description">
+              {isProfessional
+                ? 'Are you ready to conclude this counseling consultation? The room will be archived and marked as completed in the queue.'
+                : 'Are you ready to conclude your counseling session? This will complete the room and archive it.'}
+            </p>
+            <div className="modal-callout-box">
+              <i className="fas fa-circle-info"></i>
+              <div>
+                <strong>Need a break?</strong> You don't have to conclude the chat. You can leave the room open and return anytime from your queue.
               </div>
             </div>
-          )}
+          </div>
+          <div className="chat-modal-footer">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setEndSessionModalOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-end-session-confirm"
+              id="btnExecuteEndSession"
+              onClick={handleExecuteEndSession}
+            >
+              <i className="fas fa-arrow-right-from-bracket"></i> {isProfessional ? 'Conclude Session' : 'End Conversation'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
-          {/* Active Session Choice Modal (Student) */}
-          {choiceModalOpen && pendingChoiceSession && (
-            <div className="modal-overlay" id="activeSessionChoiceModal" style={{ display: 'flex' }}>
-              <div className="chat-modal" style={{ maxWidth: '480px' }}>
-                <div className="chat-modal-header">
-                  <h3 style={{ fontSize: '1.15rem', color: '#182A34', fontWeight: 700 }}>
-                    Ongoing Conversation in Progress
-                  </h3>
-                  <button type="button" className="chat-modal-close" onClick={() => setChoiceModalOpen(false)}>
-                    <i className="fas fa-xmark"></i>
-                  </button>
-                </div>
-                <div className="chat-modal-body" style={{ textAlign: 'center', paddingTop: '0.25rem' }}>
-                  <p style={{ fontSize: '0.9rem', color: '#51646E', lineHeight: 1.6 }} id="choiceModalMessage">
-                    {pendingChoiceSession.status === 'ACTIVE' ? (
-                      <>You currently have an active conversation session. To provide you with focused guidance, you can have one active session at a time.</>
-                    ) : pendingChoiceSession.status === 'INVITED' ? (
-                      <>You have a pending outreach invitation from <strong>{pendingChoiceSession.professionalName || 'a counselor'}</strong>.<br /><br />Would you like to review that invitation, or close it to start a fresh chat?</>
-                    ) : (
-                      <>You already have a conversation waiting in the queue.<br /><br />Would you like to resume your waiting session, or close it to start a fresh one?</>
-                    )}
-                  </p>
-                </div>
-                <div className="chat-modal-footer" style={{ flexDirection: 'column', gap: '0.6rem', padding: '1.25rem 1.5rem' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={handleResumeCurrentSession}
-                    style={{ width: '100%', justifyContent: 'center', padding: '0.75rem', background: '#182A34', borderColor: '#182A34' }}
-                  >
-                    Resume Current Conversation
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={handleEndOldAndStartNew}
-                    style={{ width: '100%', justifyContent: 'center', color: '#DC2626', border: '1px solid #FECACA' }}
-                  >
-                    End Old &amp; Start New Conversation
-                  </button>
-                </div>
-              </div>
+  {/* Active Session Choice Modal (Student) */ }
+  {
+    choiceModalOpen && pendingChoiceSession && (
+      <div className="modal-overlay" id="activeSessionChoiceModal" style={{ display: 'flex' }}>
+        <div className="chat-modal" style={{ maxWidth: '480px' }}>
+          <div className="chat-modal-header">
+            <h3 style={{ fontSize: '1.15rem', color: '#182A34', fontWeight: 700 }}>
+              Ongoing Conversation in Progress
+            </h3>
+            <button type="button" className="chat-modal-close" onClick={() => setChoiceModalOpen(false)}>
+              <i className="fas fa-xmark"></i>
+            </button>
+          </div>
+          <div className="chat-modal-body" style={{ textAlign: 'center', paddingTop: '0.25rem' }}>
+            <p style={{ fontSize: '0.9rem', color: '#51646E', lineHeight: 1.6 }} id="choiceModalMessage">
+              {pendingChoiceSession.status === 'ACTIVE' ? (
+                <>You currently have an active conversation session. To provide you with focused guidance, you can have one active session at a time.</>
+              ) : pendingChoiceSession.status === 'INVITED' ? (
+                <>You have a pending outreach invitation from <strong>{pendingChoiceSession.professionalName || 'a counselor'}</strong>.<br /><br />Would you like to review that invitation, or close it to start a fresh chat?</>
+              ) : (
+                <>You already have a conversation waiting in the queue.<br /><br />Would you like to resume your waiting session, or close it to start a fresh one?</>
+              )}
+            </p>
+          </div>
+          <div className="chat-modal-footer" style={{ flexDirection: 'column', gap: '0.6rem', padding: '1.25rem 1.5rem' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleResumeCurrentSession}
+              style={{ width: '100%', justifyContent: 'center', padding: '0.75rem', background: '#182A34', borderColor: '#182A34' }}
+            >
+              Resume Current Conversation
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={handleEndOldAndStartNew}
+              style={{ width: '100%', justifyContent: 'center', color: '#DC2626', border: '1px solid #FECACA' }}
+            >
+              End Old &amp; Start New Conversation
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  {/* Student Gentle Outreach Invitation Modal */ }
+  {
+    inviteModalOpen && (
+      <div className="modal-overlay" id="studentInviteModal" style={{ display: 'flex' }}>
+        <div className="chat-modal" style={{ maxWidth: '480px' }}>
+          <div className="chat-modal-header">
+            <h3 style={{ fontSize: '1.15rem', color: '#182A34', fontWeight: 700 }}>Guidance Counselor Check-in</h3>
+            <button type="button" className="chat-modal-close" onClick={() => setInviteModalOpen(false)}>
+              <i className="fas fa-xmark"></i>
+            </button>
+          </div>
+          <div className="chat-modal-body">
+            <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '0.9rem 1rem', marginBottom: '1rem', fontSize: '0.88rem', color: '#243E4C', lineHeight: 1.6 }}>
+              <p id="inviteModalMessage" style={{ margin: 0 }}>
+                Hello! A school guidance counselor noticed you might be going through a tough time and opened a private, confidential space if you'd like someone to talk to.
+              </p>
             </div>
-          )}
-
-          {/* Student Gentle Outreach Invitation Modal */}
-          {inviteModalOpen && (
-            <div className="modal-overlay" id="studentInviteModal" style={{ display: 'flex' }}>
-              <div className="chat-modal" style={{ maxWidth: '480px' }}>
-                <div className="chat-modal-header">
-                  <h3 style={{ fontSize: '1.15rem', color: '#182A34', fontWeight: 700 }}>Guidance Counselor Check-in</h3>
-                  <button type="button" className="chat-modal-close" onClick={() => setInviteModalOpen(false)}>
-                    <i className="fas fa-xmark"></i>
-                  </button>
-                </div>
-                <div className="chat-modal-body">
-                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '0.9rem 1rem', marginBottom: '1rem', fontSize: '0.88rem', color: '#243E4C', lineHeight: 1.6 }}>
-                    <p id="inviteModalMessage" style={{ margin: 0 }}>
-                      Hello! A school guidance counselor noticed you might be going through a tough time and opened a private, confidential space if you'd like someone to talk to.
-                    </p>
-                  </div>
-                  <div className="privacy-note" style={{ marginTop: 0 }}>
-                    <span>You are completely <strong>anonymous</strong> and you are <strong>not in trouble</strong>. There is zero pressure to reply if you just wanted to vent.</span>
-                  </div>
-                </div>
-                <div className="chat-modal-footer" style={{ flexDirection: 'column', gap: '0.6rem', padding: '1.25rem 1.5rem' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ width: '100%', justifyContent: 'center', background: '#182A34', borderColor: '#182A34', padding: '0.75rem' }}
-                    id="acceptInviteBtn"
-                    onClick={async () => {
-                      setInviteModalOpen(false);
-                      const targetInvite = inviteModalSession || sessions.find((s) => s.status === 'INVITED');
-                      if (targetInvite) {
-                        await handleAcceptInvite(targetInvite.sessionId);
-                      }
-                    }}
-                  >
-                    Accept &amp; Begin Chat
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    style={{ width: '100%', justifyContent: 'center', color: '#51646E', border: '1px solid #E2E8F0' }}
-                    onClick={async () => {
-                      setInviteModalOpen(false);
-                      const targetInvite = inviteModalSession || sessions.find((s) => s.status === 'INVITED');
-                      if (targetInvite) {
-                        await handleDeclineInvite(targetInvite.sessionId);
-                      }
-                    }}
-                  >
-                    Decline
-                  </button>
-                </div>
-              </div>
+            <div className="privacy-note" style={{ marginTop: 0 }}>
+              <span>You are completely <strong>anonymous</strong> and you are <strong>not in trouble</strong>. There is zero pressure to reply if you just wanted to vent.</span>
             </div>
-          )}
+          </div>
+          <div className="chat-modal-footer" style={{ flexDirection: 'column', gap: '0.6rem', padding: '1.25rem 1.5rem' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: '100%', justifyContent: 'center', background: '#182A34', borderColor: '#182A34', padding: '0.75rem' }}
+              id="acceptInviteBtn"
+              onClick={async () => {
+                setInviteModalOpen(false);
+                const targetInvite = inviteModalSession || sessions.find((s) => s.status === 'INVITED');
+                if (targetInvite) {
+                  await handleAcceptInvite(targetInvite.sessionId);
+                }
+              }}
+            >
+              Accept &amp; Begin Chat
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ width: '100%', justifyContent: 'center', color: '#51646E', border: '1px solid #E2E8F0' }}
+              onClick={async () => {
+                setInviteModalOpen(false);
+                const targetInvite = inviteModalSession || sessions.find((s) => s.status === 'INVITED');
+                if (targetInvite) {
+                  await handleDeclineInvite(targetInvite.sessionId);
+                }
+              }}
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
-          {/* Mobile Session Options Bottom Sheet */}
-          <div
-            className={`mobile-options-overlay ${optionsModalOpen ? 'active' : ''}`}
-            id="mobileSessionOptionsModal"
-            style={{ display: optionsModalOpen ? 'flex' : 'none' }}
-            onClick={() => setOptionsModalOpen(false)}
+  {/* Mobile Session Options Bottom Sheet */ }
+  <div
+    className={`mobile-options-overlay ${optionsModalOpen ? 'active' : ''}`}
+    id="mobileSessionOptionsModal"
+    style={{ display: optionsModalOpen ? 'flex' : 'none' }}
+    onClick={() => setOptionsModalOpen(false)}
+  >
+    <div className="mobile-options-sheet" id="mobileOptionsSheet" onClick={(e) => e.stopPropagation()}>
+      <div className="options-sheet-pill"></div>
+      <div className="options-sheet-header">
+        <div className={`options-sheet-avatar ${optionsModalSession?.crisisFlag ? 'crisis' : ''}`} id="sheetAvatar">
+          {optionsModalSession ? (optionsModalSession.studentPseudonym || 'AN').split('-').slice(1, 2).join('').substring(0, 2).toUpperCase() || 'AN' : 'AN'}
+        </div>
+        <div className="options-sheet-info">
+          <div className="options-sheet-title" id="sheetTitle">
+            {optionsModalSession?.studentPseudonym || 'Anonymous Conversation'}
+          </div>
+          <div className="options-sheet-subtitle" id="sheetSubtitle">
+            {optionsModalSession?.topic ? `Topic: ${optionsModalSession.topic.length > 40 ? optionsModalSession.topic.substring(0, 37) + '...' : optionsModalSession.topic}` : 'Safe Space Conversation'}
+          </div>
+        </div>
+      </div>
+      <div className="options-sheet-actions">
+        {activeSessionId !== optionsModalSession?.sessionId && (
+          <button
+            type="button"
+            className="options-action-btn"
+            id="sheetOpenBtn"
+            onClick={() => {
+              setOptionsModalOpen(false);
+              if (optionsModalSession) setActiveSessionId(optionsModalSession.sessionId);
+            }}
           >
-            <div className="mobile-options-sheet" id="mobileOptionsSheet" onClick={(e) => e.stopPropagation()}>
-              <div className="options-sheet-pill"></div>
-              <div className="options-sheet-header">
-                <div className={`options-sheet-avatar ${optionsModalSession?.crisisFlag ? 'crisis' : ''}`} id="sheetAvatar">
-                  {optionsModalSession ? (optionsModalSession.studentPseudonym || 'AN').split('-').slice(1, 2).join('').substring(0, 2).toUpperCase() || 'AN' : 'AN'}
-                </div>
-                <div className="options-sheet-info">
-                  <div className="options-sheet-title" id="sheetTitle">
-                    {optionsModalSession?.studentPseudonym || 'Anonymous Conversation'}
-                  </div>
-                  <div className="options-sheet-subtitle" id="sheetSubtitle">
-                    {optionsModalSession?.topic ? `Topic: ${optionsModalSession.topic.length > 40 ? optionsModalSession.topic.substring(0, 37) + '...' : optionsModalSession.topic}` : 'Safe Space Conversation'}
-                  </div>
-                </div>
-              </div>
-              <div className="options-sheet-actions">
-                {activeSessionId !== optionsModalSession?.sessionId && (
+            <i className="fas fa-comments"></i> Open Conversation
+          </button>
+        )}
+        {activeSessionId === optionsModalSession?.sessionId && (optionsModalSession?.status === 'ACTIVE' || optionsModalSession?.status === 'WAITING') && (
+          <button
+            type="button"
+            className="options-action-btn"
+            id="sheetLeaveBtn"
+            onClick={() => {
+              setOptionsModalOpen(false);
+              setActiveSessionId(null);
+              setActiveSession(null);
+            }}
+          >
+            <i className="fas fa-house"></i> Leave Chat (Keep Open)
+          </button>
+        )}
+        {(optionsModalSession?.status === 'ACTIVE' || optionsModalSession?.status === 'WAITING') && (
+          <button
+            type="button"
+            className="options-action-btn"
+            id="sheetCloseBtn"
+            onClick={() => {
+              setOptionsModalOpen(false);
+              setEndSessionModalOpen(true);
+            }}
+          >
+            <i className="fas fa-power-off"></i> End Conversation
+          </button>
+        )}
+        {optionsModalMsg && (
+          <button
+            type="button"
+            className="options-action-btn"
+            id="sheetCopyMsgBtn"
+            onClick={() => {
+              navigator.clipboard.writeText(optionsModalMsg);
+              setOptionsModalOpen(false);
+              showToast('Message copied to clipboard!');
+            }}
+          >
+            <i className="fas fa-copy"></i> Copy Message Text
+          </button>
+        )}
+        <button
+          type="button"
+          className="options-action-btn danger"
+          id="sheetDeleteBtn"
+          onClick={() => {
+            const sid = optionsModalSession?.sessionId;
+            setOptionsModalOpen(false);
+            if (sid) handleOpenDeleteModal(sid);
+          }}
+        >
+          <i className="fas fa-trash-alt"></i> Delete Conversation
+        </button>
+        <button
+          type="button"
+          className="options-action-btn cancel"
+          onClick={() => setOptionsModalOpen(false)}
+        >
+          <i className="fas fa-times"></i> Cancel
+        </button>
+      </div>
+    </div>
+  </div>
+  {/* Delete Conversation Confirmation Modal */ }
+  {
+    deleteModalOpen && (
+      <div className="modal-overlay" id="deleteConfirmModal" style={{ display: 'flex' }}>
+        <div className="chat-modal modal-sm">
+          <div className="chat-modal-header">
+            <h3>{isProfessional ? 'Remove from Queue?' : 'Delete Conversation?'}</h3>
+            <button
+              type="button"
+              className="chat-modal-close"
+              onClick={closeDeleteConfirmModal}
+              aria-label="Close"
+            >
+              <i className="fas fa-xmark"></i>
+            </button>
+          </div>
+          <div className="chat-modal-body" style={{ textAlign: 'center', paddingTop: '0.4rem', paddingBottom: '1rem' }}>
+            <p className="modal-description" id="deleteConfirmMsg">
+              {(() => {
+                const target = sessions.find((s) => s.sessionId === deleteModalSessionId);
+                let targetDesc = 'this conversation';
+                if (target) {
+                  if (target.status === 'INVITED') {
+                    targetDesc = isProfessional
+                      ? `your outreach check-in to ${target.studentPseudonym || 'Student'}`
+                      : `the check-in request from ${target.professionalName || 'Counselor'}`;
+                  } else if (isProfessional) {
+                    targetDesc = `conversation with ${target.studentPseudonym || 'Student'}`;
+                  } else {
+                    targetDesc = `this conversation with ${target.professionalName || target.studentPseudonym || 'Counselor'}`;
+                  }
+                }
+                if (isProfessional) {
+                  return `Are you sure you want to remove ${targetDesc} from your queue? It will be removed from your triage view while remaining accessible to the student.`;
+                }
+                return `Are you sure you want to remove ${targetDesc} from your conversations? This will clear it from your view.`;
+              })()}
+            </p>
+          </div>
+          <div className="chat-modal-footer">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={closeDeleteConfirmModal}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-delete-confirm"
+              id="btnConfirmDeleteSession"
+              disabled={deleteModalLoading}
+              onClick={handleExecuteDeleteSession}
+            >
+              {deleteModalLoading ? (
+                <>
+                  <i className="fas fa-spinner fa-spin"></i> Removing...
+                </>
+              ) : (
+                <>
+                  <i className="fas fa-trash-alt"></i> {isProfessional ? 'Remove' : 'Delete'}
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  {/* Student Low-Pressure Decline & Alternative Support Modal */ }
+  {
+    declineOptionsModal.open && (
+      <div className="modal-overlay" id="declineOptionsModal" style={{ display: 'flex' }}>
+        <div className="chat-modal" style={{ maxWidth: '480px' }}>
+          <div className="chat-modal-header">
+            <h3 style={{ fontSize: '1.08rem', color: '#182A34', fontWeight: 700 }}>
+              Decline Live Check-In
+            </h3>
+            <button
+              type="button"
+              className="chat-modal-close"
+              disabled={declineOptionsModal.submitting}
+              onClick={() =>
+                setDeclineOptionsModal({
+                  open: false,
+                  sessionId: null,
+                  reason: 'Prefers to vent only',
+                  submitting: false
+                })
+              }
+            >
+              <i className="fas fa-xmark"></i>
+            </button>
+          </div>
+          <div className="chat-modal-body">
+            <p className="decline-modal-intro">
+              Your boundary and anonymity are respected. You do not have to talk live. Optionally let counseling staff know how to respect your space:
+            </p>
+
+            <div className="decline-reason-list" role="radiogroup" aria-label="Optional decline preference">
+              {[
+                { value: 'Prefers to vent only', label: 'Just needed to vent right now' },
+                { value: 'Prefers self-guided coping tools', label: 'Prefer self-guided Calm-Down Kit exercises' },
+                { value: 'Prefers campus walk-in or external support', label: 'Prefer walk-in counseling or external hotlines later' },
+                { value: 'Not ready to talk live yet', label: 'Not ready to talk live right now' }
+              ].map((opt) => {
+                const active = declineOptionsModal.reason === opt.value;
+                return (
                   <button
+                    key={opt.value}
                     type="button"
-                    className="options-action-btn"
-                    id="sheetOpenBtn"
-                    onClick={() => {
-                      setOptionsModalOpen(false);
-                      if (optionsModalSession) setActiveSessionId(optionsModalSession.sessionId);
-                    }}
+                    role="radio"
+                    aria-checked={active}
+                    className={`decline-reason-item ${active ? 'active' : ''}`}
+                    onClick={() => setDeclineOptionsModal((prev) => ({ ...prev, reason: opt.value }))}
                   >
-                    <i className="fas fa-comments"></i> Open Conversation
+                    <i className={`far ${active ? 'fa-dot-circle' : 'fa-circle'}`}></i>
+                    <span>{opt.label}</span>
                   </button>
-                )}
-                {activeSessionId === optionsModalSession?.sessionId && (optionsModalSession?.status === 'ACTIVE' || optionsModalSession?.status === 'WAITING') && (
-                  <button
-                    type="button"
-                    className="options-action-btn"
-                    id="sheetLeaveBtn"
-                    onClick={() => {
-                      setOptionsModalOpen(false);
-                      setActiveSessionId(null);
-                      setActiveSession(null);
-                    }}
-                  >
-                    <i className="fas fa-house"></i> Leave Chat (Keep Open)
-                  </button>
-                )}
-                {(optionsModalSession?.status === 'ACTIVE' || optionsModalSession?.status === 'WAITING') && (
-                  <button
-                    type="button"
-                    className="options-action-btn"
-                    id="sheetCloseBtn"
-                    onClick={() => {
-                      setOptionsModalOpen(false);
-                      setEndSessionModalOpen(true);
-                    }}
-                  >
-                    <i className="fas fa-power-off"></i> End Conversation
-                  </button>
-                )}
-                {optionsModalMsg && (
-                  <button
-                    type="button"
-                    className="options-action-btn"
-                    id="sheetCopyMsgBtn"
-                    onClick={() => {
-                      navigator.clipboard.writeText(optionsModalMsg);
-                      setOptionsModalOpen(false);
-                      showToast('Message copied to clipboard!');
-                    }}
-                  >
-                    <i className="fas fa-copy"></i> Copy Message Text
-                  </button>
-                )}
+                );
+              })}
+            </div>
+
+            <div className="decline-alt-section">
+              <div className="decline-alt-heading">Alternative Self-Paced Options</div>
+              <div className="decline-alt-buttons">
                 <button
                   type="button"
-                  className="options-action-btn danger"
-                  id="sheetDeleteBtn"
-                  onClick={() => {
-                    const sid = optionsModalSession?.sessionId;
-                    setOptionsModalOpen(false);
-                    if (sid) handleOpenDeleteModal(sid);
-                  }}
+                  className="decline-alt-btn primary"
+                  disabled={declineOptionsModal.submitting}
+                  onClick={() => handleConfirmDeclineChoice('calm')}
                 >
-                  <i className="fas fa-trash-alt"></i> Delete Conversation
+                  <i className="fas fa-spa"></i>
+                  <span>Decline &amp; Open Calm-Down Kit</span>
                 </button>
                 <button
                   type="button"
-                  className="options-action-btn cancel"
-                  onClick={() => setOptionsModalOpen(false)}
+                  className="decline-alt-btn"
+                  disabled={declineOptionsModal.submitting}
+                  onClick={() => handleConfirmDeclineChoice('resources')}
                 >
-                  <i className="fas fa-times"></i> Cancel
+                  <i className="fas fa-book-open"></i>
+                  <span>Decline &amp; View Support Directory</span>
+                </button>
+                <button
+                  type="button"
+                  className="decline-alt-btn subtle"
+                  disabled={declineOptionsModal.submitting}
+                  onClick={() => handleConfirmDeclineChoice('stay')}
+                >
+                  <span>{declineOptionsModal.submitting ? 'Saving preference...' : 'Decline Only'}</span>
                 </button>
               </div>
             </div>
           </div>
-          {/* Delete Conversation Confirmation Modal */}
-          {deleteModalOpen && (
-            <div className="modal-overlay" id="deleteConfirmModal" style={{ display: 'flex' }}>
-              <div className="chat-modal modal-sm">
-                <div className="chat-modal-header">
-                  <h3>{isProfessional ? 'Remove from Queue?' : 'Delete Conversation?'}</h3>
-                  <button
-                    type="button"
-                    className="chat-modal-close"
-                    onClick={closeDeleteConfirmModal}
-                    aria-label="Close"
-                  >
-                    <i className="fas fa-xmark"></i>
-                  </button>
-                </div>
-                <div className="chat-modal-body" style={{ textAlign: 'center', paddingTop: '0.4rem', paddingBottom: '1rem' }}>
-                  <p className="modal-description" id="deleteConfirmMsg">
-                    {(() => {
-                      const target = sessions.find((s) => s.sessionId === deleteModalSessionId);
-                      let targetDesc = 'this conversation';
-                      if (target) {
-                        if (target.status === 'INVITED') {
-                          targetDesc = isProfessional
-                            ? `your outreach check-in to ${target.studentPseudonym || 'Student'}`
-                            : `the check-in request from ${target.professionalName || 'Counselor'}`;
-                        } else if (isProfessional) {
-                          targetDesc = `conversation with ${target.studentPseudonym || 'Student'}`;
-                        } else {
-                          targetDesc = `this conversation with ${target.professionalName || target.studentPseudonym || 'Counselor'}`;
-                        }
-                      }
-                      if (isProfessional) {
-                        return `Are you sure you want to remove ${targetDesc} from your queue? It will be removed from your triage view while remaining accessible to the student.`;
-                      }
-                      return `Are you sure you want to remove ${targetDesc} from your conversations? This will clear it from your view.`;
-                    })()}
-                  </p>
-                </div>
-                <div className="chat-modal-footer">
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={closeDeleteConfirmModal}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-delete-confirm"
-                    id="btnConfirmDeleteSession"
-                    disabled={deleteModalLoading}
-                    onClick={handleExecuteDeleteSession}
-                  >
-                    {deleteModalLoading ? (
-                      <>
-                        <i className="fas fa-spinner fa-spin"></i> Removing...
-                      </>
-                    ) : (
-                      <>
-                        <i className="fas fa-trash-alt"></i> {isProfessional ? 'Remove' : 'Delete'}
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+        </div>
+      </div>
+    )
+  }
 
-          {/* Student Low-Pressure Decline & Alternative Support Modal */}
-          {declineOptionsModal.open && (
-            <div className="modal-overlay" id="declineOptionsModal" style={{ display: 'flex' }}>
-              <div className="chat-modal" style={{ maxWidth: '480px' }}>
-                <div className="chat-modal-header">
-                  <h3 style={{ fontSize: '1.08rem', color: '#182A34', fontWeight: 700 }}>
-                    Decline Live Check-In
-                  </h3>
-                  <button
-                    type="button"
-                    className="chat-modal-close"
-                    disabled={declineOptionsModal.submitting}
-                    onClick={() =>
-                      setDeclineOptionsModal({
-                        open: false,
-                        sessionId: null,
-                        reason: 'Prefers to vent only',
-                        submitting: false
-                      })
-                    }
-                  >
-                    <i className="fas fa-xmark"></i>
-                  </button>
-                </div>
-                <div className="chat-modal-body">
-                  <p className="decline-modal-intro">
-                    Your boundary and anonymity are respected. You do not have to talk live. Optionally let counseling staff know how to respect your space:
-                  </p>
-
-                  <div className="decline-reason-list" role="radiogroup" aria-label="Optional decline preference">
-                    {[
-                      { value: 'Prefers to vent only', label: 'Just needed to vent right now' },
-                      { value: 'Prefers self-guided coping tools', label: 'Prefer self-guided Calm-Down Kit exercises' },
-                      { value: 'Prefers campus walk-in or external support', label: 'Prefer walk-in counseling or external hotlines later' },
-                      { value: 'Not ready to talk live yet', label: 'Not ready to talk live right now' }
-                    ].map((opt) => {
-                      const active = declineOptionsModal.reason === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          className={`decline-reason-item ${active ? 'active' : ''}`}
-                          onClick={() => setDeclineOptionsModal((prev) => ({ ...prev, reason: opt.value }))}
-                        >
-                          <i className={`far ${active ? 'fa-dot-circle' : 'fa-circle'}`}></i>
-                          <span>{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="decline-alt-section">
-                    <div className="decline-alt-heading">Alternative Self-Paced Options</div>
-                    <div className="decline-alt-buttons">
-                      <button
-                        type="button"
-                        className="decline-alt-btn primary"
-                        disabled={declineOptionsModal.submitting}
-                        onClick={() => handleConfirmDeclineChoice('calm')}
-                      >
-                        <i className="fas fa-spa"></i>
-                        <span>Decline &amp; Open Calm-Down Kit</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="decline-alt-btn"
-                        disabled={declineOptionsModal.submitting}
-                        onClick={() => handleConfirmDeclineChoice('resources')}
-                      >
-                        <i className="fas fa-book-open"></i>
-                        <span>Decline &amp; View Support Directory</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="decline-alt-btn subtle"
-                        disabled={declineOptionsModal.submitting}
-                        onClick={() => handleConfirmDeclineChoice('stay')}
-                      >
-                        <span>{declineOptionsModal.submitting ? 'Saving preference...' : 'Decline Only'}</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Decline Reassurance & Hotline Info Modal */}
-          {declineHotlineModalOpen && (
-            <div className="modal-overlay" id="declineHotlineModal" style={{ display: 'flex' }}>
-              <div className="chat-modal" style={{ maxWidth: '460px' }}>
-                <div className="chat-modal-header">
-                  <h3 style={{ fontSize: '1.05rem', color: '#182A34', fontWeight: 700 }}>
-                    We Respect Your Space
-                  </h3>
-                  <button type="button" className="chat-modal-close" onClick={() => setDeclineHotlineModalOpen(false)}>
-                    <i className="fas fa-xmark"></i>
-                  </button>
-                </div>
-                <div className="chat-modal-body">
-                  <p style={{ fontSize: '0.88rem', color: '#51646E', lineHeight: 1.6, marginBottom: '1rem' }}>
-                    Your feelings and thoughts are always safe and welcome on SafeSpace. If you ever feel ready to talk to someone, our Anonymous Chat is always here for you.
-                    Your thoughts remain safe and welcome on Safe Space. Whenever you want self-paced support without talking live, your Calm-Down Kit and campus resources remain open to you.
-                  </p>
-                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '0.85rem 1rem', fontSize: '0.82rem', color: '#182A34' }}>
-                    <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '0.5rem', padding: '0.85rem 1rem', fontSize: '0.82rem', color: '#182A34' }}>
-                      <div style={{ fontWeight: 700, marginBottom: '0.45rem', color: '#182A34' }}>24/7 Emergency Support Hotlines:</div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', lineHeight: 1.5, color: '#51646E' }}>
-                        <div>
-                          <strong style={{ color: '#182A34' }}>NCMH Crisis Hotline:</strong>{' '}
-                          <a href="tel:1553" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>1553</a> (Toll-free landline) /{' '}
-                          <a href="tel:09178998727" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>0917-899-8727</a>
-                        </div>
-                        <div>
-                          <strong style={{ color: '#182A34' }}>Hopeline Philippines:</strong>{' '}
-                          <a href="tel:028040673" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>(02) 804-4635</a> /{' '}
-                          <a href="tel:09175584673" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>0917-558-4673</a>
-                        </div>
-                        <div>
-                          <strong style={{ color: '#182A34' }}>Emergency Services:</strong>{' '}
-                          <a href="tel:911" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>911</a>
-                        </div>
+  {/* Decline Reassurance & Hotline Info Modal */ }
+  {
+    declineHotlineModalOpen && (
+      <div className="modal-overlay" id="declineHotlineModal" style={{ display: 'flex' }}>
+        <div className="chat-modal" style={{ maxWidth: '460px' }}>
+          <div className="chat-modal-header">
+            <h3 style={{ fontSize: '1.05rem', color: '#182A34', fontWeight: 700 }}>
+              We Respect Your Space
+            </h3>
+            <button type="button" className="chat-modal-close" onClick={() => setDeclineHotlineModalOpen(false)}>
+              <i className="fas fa-xmark"></i>
+            </button>
+          </div>
+          <div className="chat-modal-body">
+            <p style={{ fontSize: '0.88rem', color: '#51646E', lineHeight: 1.6, marginBottom: '1rem' }}>
+              Your thoughts remain safe and welcome on Safe Space. Whenever you want self-paced support without talking live, your Calm-Down Kit and campus resources remain open to you.
+            </p>
+                  <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '0.5rem', padding: '0.85rem 1rem', fontSize: '0.82rem', color: '#182A34' }}>
+                    <div style={{ fontWeight: 700, marginBottom: '0.45rem', color: '#182A34' }}>24/7 Emergency Support Hotlines:</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', lineHeight: 1.5, color: '#51646E' }}>
+                      <div>
+                        <strong style={{ color: '#182A34' }}>NCMH Crisis Hotline:</strong>{' '}
+                        <a href="tel:1553" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>1553</a> (Toll-free landline) /{' '}
+                        <a href="tel:09178998727" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>0917-899-8727</a>
+                      </div>
+                      <div>
+                        <strong style={{ color: '#182A34' }}>Hopeline Philippines:</strong>{' '}
+                        <a href="tel:028040673" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>(02) 804-4635</a> /{' '}
+                        <a href="tel:09175584673" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>0917-558-4673</a>
+                      </div>
+                      <div>
+                        <strong style={{ color: '#182A34' }}>Emergency Services:</strong>{' '}
+                        <a href="tel:911" style={{ color: '#0369A1', textDecoration: 'underline', fontWeight: 600 }}>911</a>
                       </div>
                     </div>
                   </div>
-                  <div className="chat-modal-footer">
-                    <div className="chat-modal-footer" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        style={{ flex: 1, justifyContent: 'center' }}
-                        onClick={() => {
-                          setDeclineHotlineModalOpen(false);
-                          navigate('/rant-board?tab=calm');
-                        }}
-                      >
-                        Open Calm-Down Kit
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        style={{ width: '100%', justifyContent: 'center' }}
-                        style={{ flex: 1, justifyContent: 'center' }}
-                        onClick={() => setDeclineHotlineModalOpen(false)}
-                      >
-                        Got It
-                        Done
-                      </button>
-                    </div>
-                  </div>
                 </div>
-      )}
-
-                {/* Notification Toast */}
-                {toastMessage && (
-                  <div
-                    id="safeSpaceToast"
-                    style={{
-                      position: 'fixed',
-                      top: 'calc(var(--header-height, 56px) + var(--sat, 0px) + 0.65rem)',
-                      right: 'max(1rem, var(--sar, 0px))',
-                      maxWidth: 'min(380px, calc(100vw - 2rem))',
-                      background: '#182A34',
-                      color: '#F8FAFC',
-                      padding: '0.75rem 1.25rem',
-                      borderRadius: '0.65rem',
-                      fontSize: '0.86rem',
-                      fontWeight: 600,
-                      boxShadow: '0 10px 25px -5px rgba(24, 42, 52, 0.3)',
-                      border: '1px solid #334155',
-                      zIndex: 9999,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.65rem',
-                      boxSizing: 'border-box',
-                      animation: 'fadeIn 0.25s ease-out'
+                <div className="chat-modal-footer" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    onClick={() => {
+                      setDeclineHotlineModalOpen(false);
+                      navigate('/rant-board?tab=calm');
                     }}
                   >
-                    <i className="fas fa-circle-check" style={{ color: '#10B981', fontSize: '1rem' }}></i>
-                    <span style={{ flex: 1, lineHeight: 1.4 }}>{toastMessage}</span>
-                    <button
-                      type="button"
-                      onClick={() => setToastMessage('')}
-                      style={{ background: 'none', border: 'none', color: '#94A3B8', cursor: 'pointer', padding: '0 0 0 0.5rem', fontSize: '0.9rem' }}
-                      title="Dismiss"
-                    >
-                      <i className="fas fa-xmark"></i>
-                    </button>
-                  </div>
-                )}
+                    Open Calm-Down Kit
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    onClick={() => setDeclineHotlineModalOpen(false)}
+                  >
+                    Done
+                  </button>
+                </div>
               </div>
-              );
+            </div>
+          )}
+
+            {/* Notification Toast */}
+            {toastMessage && (
+              <div
+                id="safeSpaceToast"
+                style={{
+                  position: 'fixed',
+                  top: 'calc(var(--header-height, 56px) + var(--sat, 0px) + 0.65rem)',
+                  right: 'max(1rem, var(--sar, 0px))',
+                  maxWidth: 'min(380px, calc(100vw - 2rem))',
+                  background: '#182A34',
+                  color: '#F8FAFC',
+                  padding: '0.75rem 1.25rem',
+                  borderRadius: '0.65rem',
+                  fontSize: '0.86rem',
+                  fontWeight: 600,
+                  boxShadow: '0 10px 25px -5px rgba(24, 42, 52, 0.3)',
+                  border: '1px solid #334155',
+                  zIndex: 9999,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.65rem',
+                  boxSizing: 'border-box',
+                  animation: 'fadeIn 0.25s ease-out'
+                }}
+              >
+                <i className="fas fa-circle-check" style={{ color: '#10B981', fontSize: '1rem' }}></i>
+                <span style={{ flex: 1, lineHeight: 1.4 }}>{toastMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => setToastMessage('')}
+                  style={{ background: 'none', border: 'none', color: '#94A3B8', cursor: 'pointer', padding: '0 0 0 0.5rem', fontSize: '0.9rem' }}
+                  title="Dismiss"
+                >
+                  <i className="fas fa-xmark"></i>
+                </button>
+              </div>
+            )}
+          </div>
+          );
 }
