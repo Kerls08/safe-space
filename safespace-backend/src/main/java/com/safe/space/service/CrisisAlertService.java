@@ -139,15 +139,17 @@ public class CrisisAlertService {
         return saved;
     }
 
-
     private String mapEnergySeverity(int energyScore, String content) {
         if (isRepetitiveOrKeyboardMash(content)) {
-            // Repetitive keyboard mash / venting: cap severity at HIGH so it doesn't trigger false sirens
+            // Repetitive keyboard mash / venting: cap severity at HIGH so it doesn't
+            // trigger false sirens
             return energyScore >= 9 ? "HIGH" : "MODERATE";
         }
         // High-energy venting without explicit crisis keywords is capped at HIGH,
-        // strictly reserving CRITICAL for acute life-safety emergencies (suicidal ideation / lethal crisis)
-        if (energyScore >= 9) return "HIGH";
+        // strictly reserving CRITICAL for acute life-safety emergencies (suicidal
+        // ideation / lethal crisis)
+        if (energyScore >= 9)
+            return "HIGH";
         return "MODERATE";
     }
 
@@ -270,9 +272,11 @@ public class CrisisAlertService {
     }
 
     private boolean isRepetitiveOrKeyboardMash(String content) {
-        if (content == null) return false;
+        if (content == null)
+            return false;
         String trimmed = content.trim();
-        if (trimmed.isEmpty()) return false;
+        if (trimmed.isEmpty())
+            return false;
         String clean = trimmed.toLowerCase().replaceAll("[^a-z0-9]", "");
         if (clean.length() >= 3 && clean.length() <= 20) {
             long uniqueChars = clean.chars().distinct().count();
@@ -294,9 +298,12 @@ public class CrisisAlertService {
             CrisisAlert existing = existingAlerts.get(0);
             if ("ACTIVE".equals(existing.getStatus()) || "ACKNOWLEDGED".equals(existing.getStatus())) {
                 if (triggerContent != null && !triggerContent.isBlank()) {
-                    existing.setMessage("Student pseudonym: " + pseudonym + ". Flagged in Chat: \"" + truncate(triggerContent, 300) + "\"");
-                    if (energyScore != null) existing.setEnergyScore(energyScore);
-                    if (emotionTag != null) existing.setEmotionTag(emotionTag);
+                    existing.setMessage("Student pseudonym: " + pseudonym + ". Flagged in Chat: \""
+                            + truncate(triggerContent, 300) + "\"");
+                    if (energyScore != null)
+                        existing.setEnergyScore(energyScore);
+                    if (emotionTag != null)
+                        existing.setEmotionTag(emotionTag);
                     return alertRepository.save(existing);
                 }
                 return existing;
@@ -313,7 +320,8 @@ public class CrisisAlertService {
                 .chatSessionId(sessionId)
                 .outreachStatus("WAITING")
                 .title("Crisis chat session initiated")
-                .message("Student pseudonym: " + pseudonym + ". Flagged in Chat: \"" + truncate(triggerContent, 300) + "\"")
+                .message("Student pseudonym: " + pseudonym + ". Flagged in Chat: \"" + truncate(triggerContent, 300)
+                        + "\"")
                 .pseudonym(pseudonym)
                 .emotionTag(emotionTag)
                 .energyScore(energyScore)
@@ -454,11 +462,14 @@ public class CrisisAlertService {
     }
 
     /**
-     * If the student already has an open In-Progress casework alert (ACKNOWLEDGED), attach this new
-     * alert directly to their ongoing case so it doesn't create fragmented cards across tabs.
+     * If the student already has an open In-Progress casework alert (ACKNOWLEDGED),
+     * attach this new
+     * alert directly to their ongoing case so it doesn't create fragmented cards
+     * across tabs.
      */
     private void attachToOpenCaseIfPresent(CrisisAlert alert, String pseudonym) {
-        if (pseudonym == null || pseudonym.isBlank()) return;
+        if (pseudonym == null || pseudonym.isBlank())
+            return;
         List<CrisisAlert> openCases = alertRepository.findByPseudonymAndStatusInOrderByCreatedAtDesc(
                 pseudonym, List.of("ACKNOWLEDGED"));
         if (!openCases.isEmpty()) {
@@ -466,15 +477,19 @@ public class CrisisAlertService {
             String currentOutreach = activeCase.getOutreachStatus();
             if ("ACTIVE".equalsIgnoreCase(currentOutreach) && activeCase.getChatSessionId() != null) {
                 try {
-                    java.util.Optional<com.safe.space.model.ChatSession> sessOpt = sessionRepository.findBySessionId(activeCase.getChatSessionId());
-                    if (sessOpt.isEmpty() || !"ACTIVE".equalsIgnoreCase(sessOpt.get().getStatus()) || sessOpt.get().isDeletedByStudent()) {
+                    java.util.Optional<com.safe.space.model.ChatSession> sessOpt = sessionRepository
+                            .findBySessionId(activeCase.getChatSessionId());
+                    if (sessOpt.isEmpty() || !"ACTIVE".equalsIgnoreCase(sessOpt.get().getStatus())
+                            || sessOpt.get().isDeletedByStudent()) {
                         currentOutreach = "CONCLUDED";
                         activeCase.setOutreachStatus("CONCLUDED");
                         alertRepository.save(activeCase);
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
-            // For a brand new incoming alert requiring triage action, never inherit ACTIVE outreach
+            // For a brand new incoming alert requiring triage action, never inherit ACTIVE
+            // outreach
             if (!"ACTIVE".equalsIgnoreCase(currentOutreach)) {
                 alert.setOutreachStatus(currentOutreach);
             }
@@ -552,7 +567,8 @@ public class CrisisAlertService {
     }
 
     /**
-     * Resolve all active or acknowledged alerts for a specific student pseudonym (Case Resolution).
+     * Resolve all active or acknowledged alerts for a specific student pseudonym
+     * (Case Resolution).
      */
     @Transactional
     public List<CrisisAlert> resolveAllForPseudonym(String pseudonym, String username, String notes) {
@@ -603,7 +619,8 @@ public class CrisisAlertService {
     // ── 4. ALERT QUERIES ──
 
     /**
-     * Helper to get pseudonyms of all students currently with open in-progress casework.
+     * Helper to get pseudonyms of all students currently with open in-progress
+     * casework.
      */
     private Set<String> getInProgressPseudonyms() {
         return alertRepository.findInProgressAlertsPrioritized().stream()
@@ -621,13 +638,15 @@ public class CrisisAlertService {
     public List<Map<String, Object>> getActiveAlerts() {
         Set<String> inProgressPseudonyms = getInProgressPseudonyms();
         return alertRepository.findActiveAlertsPrioritized().stream()
-                .filter(a -> a.getPseudonym() == null || a.getPseudonym().isBlank() || !inProgressPseudonyms.contains(a.getPseudonym()))
+                .filter(a -> a.getPseudonym() == null || a.getPseudonym().isBlank()
+                        || !inProgressPseudonyms.contains(a.getPseudonym()))
                 .map(this::toMap)
                 .collect(Collectors.toList());
     }
 
     /**
-     * Get all in-progress alerts, including both ACKNOWLEDGED alerts and any new ACTIVE
+     * Get all in-progress alerts, including both ACKNOWLEDGED alerts and any new
+     * ACTIVE
      * rants from students whose case is in progress, sorted newest first.
      */
     @Transactional(readOnly = true)
@@ -655,7 +674,8 @@ public class CrisisAlertService {
         }
 
         result.sort((a, b) -> {
-            if (b.getCreatedAt() == null || a.getCreatedAt() == null) return 0;
+            if (b.getCreatedAt() == null || a.getCreatedAt() == null)
+                return 0;
             return b.getCreatedAt().compareTo(a.getCreatedAt());
         });
 
@@ -665,7 +685,8 @@ public class CrisisAlertService {
     }
 
     /**
-     * Get all unresolved alerts where consultation outreach was declined or routed to alternative care.
+     * Get all unresolved alerts where consultation outreach was declined or routed
+     * to alternative care.
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> getDeclinedAlerts() {
@@ -690,11 +711,12 @@ public class CrisisAlertService {
     /**
      * Get alert history (all statuses) with optional status filter.
      * Supports:
-     *   "ARCHIVED"       → Archived resolved/escalated cases only
-     *   "RESOLVED"       → Active (non-archived) resolved cases
-     *   "ESCALATED"      → Active (non-archived) escalated cases
-     *   "ACTIVE_HISTORY" → All unarchived resolved and escalated cases
-     *   "ALL" or null    → All resolved and escalated cases (including archived flag so client can filter/count)
+     * "ARCHIVED" → Archived resolved/escalated cases only
+     * "RESOLVED" → Active (non-archived) resolved cases
+     * "ESCALATED" → Active (non-archived) escalated cases
+     * "ACTIVE_HISTORY" → All unarchived resolved and escalated cases
+     * "ALL" or null → All resolved and escalated cases (including archived flag so
+     * client can filter/count)
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> getAlertHistory(String statusFilter) {
@@ -706,7 +728,8 @@ public class CrisisAlertService {
         } else if ("ESCALATED".equalsIgnoreCase(statusFilter)) {
             alerts = alertRepository.findByStatusAndArchivedFalseOrderByCreatedAtDesc("ESCALATED");
         } else if ("ACTIVE_HISTORY".equalsIgnoreCase(statusFilter)) {
-            alerts = alertRepository.findByStatusInAndArchivedFalseOrderByCreatedAtDesc(List.of("RESOLVED", "ESCALATED"));
+            alerts = alertRepository
+                    .findByStatusInAndArchivedFalseOrderByCreatedAtDesc(List.of("RESOLVED", "ESCALATED"));
         } else {
             alerts = alertRepository.findByStatusInOrderByCreatedAtDesc(List.of("RESOLVED", "ESCALATED"));
         }
@@ -739,8 +762,10 @@ public class CrisisAlertService {
             alertRepository.save(alert);
             count = 1;
         }
-        log.info("Archived {} alert(s) for alertId={} (pseudonym={}) by {}", count, alertId, alert.getPseudonym(), username);
-        return Map.of("success", true, "archivedCount", count, "pseudonym", alert.getPseudonym() != null ? alert.getPseudonym() : "");
+        log.info("Archived {} alert(s) for alertId={} (pseudonym={}) by {}", count, alertId, alert.getPseudonym(),
+                username);
+        return Map.of("success", true, "archivedCount", count, "pseudonym",
+                alert.getPseudonym() != null ? alert.getPseudonym() : "");
     }
 
     /**
@@ -768,8 +793,10 @@ public class CrisisAlertService {
             alertRepository.save(alert);
             count = 1;
         }
-        log.info("Restored/unarchived {} alert(s) for alertId={} (pseudonym={}) by {}", count, alertId, alert.getPseudonym(), username);
-        return Map.of("success", true, "restoredCount", count, "pseudonym", alert.getPseudonym() != null ? alert.getPseudonym() : "");
+        log.info("Restored/unarchived {} alert(s) for alertId={} (pseudonym={}) by {}", count, alertId,
+                alert.getPseudonym(), username);
+        return Map.of("success", true, "restoredCount", count, "pseudonym",
+                alert.getPseudonym() != null ? alert.getPseudonym() : "");
     }
 
     /**
@@ -789,8 +816,10 @@ public class CrisisAlertService {
             count = 1;
             alertRepository.delete(alert);
         }
-        log.info("Permanently deleted {} alert(s) for alertId={} (pseudonym={}) by {}", count, alertId, alert.getPseudonym(), username);
-        return Map.of("success", true, "deletedCount", count, "pseudonym", alert.getPseudonym() != null ? alert.getPseudonym() : "");
+        log.info("Permanently deleted {} alert(s) for alertId={} (pseudonym={}) by {}", count, alertId,
+                alert.getPseudonym(), username);
+        return Map.of("success", true, "deletedCount", count, "pseudonym",
+                alert.getPseudonym() != null ? alert.getPseudonym() : "");
     }
 
     /**
@@ -819,7 +848,8 @@ public class CrisisAlertService {
         Set<String> inProgressPseudonyms = getInProgressPseudonyms();
         // Case-level counts (unique student incidents)
         long activeCases = alertRepository.findActiveAlertsPrioritized().stream()
-                .filter(a -> a.getPseudonym() == null || a.getPseudonym().isBlank() || !inProgressPseudonyms.contains(a.getPseudonym()))
+                .filter(a -> a.getPseudonym() == null || a.getPseudonym().isBlank()
+                        || !inProgressPseudonyms.contains(a.getPseudonym()))
                 .map(a -> (a.getPseudonym() != null && !a.getPseudonym().isBlank()) ? a.getPseudonym() : a.getAlertId())
                 .distinct().count();
 
@@ -843,7 +873,8 @@ public class CrisisAlertService {
             }
         }
 
-        // Ensure a student with any active/waiting/invited chat is counted in activeCaseworkKeys rather than declined
+        // Ensure a student with any active/waiting/invited chat is counted in
+        // activeCaseworkKeys rather than declined
         declinedCaseKeys.removeAll(activeCaseworkKeys);
         repeatedDeclinedCaseKeys.removeAll(activeCaseworkKeys);
 
@@ -851,7 +882,8 @@ public class CrisisAlertService {
         long declinedCases = declinedCaseKeys.size();
         long repeatedDeclinedCases = repeatedDeclinedCaseKeys.size();
 
-        long resolvedCases = alertRepository.findByStatusInOrderByCreatedAtDesc(List.of("RESOLVED", "ESCALATED")).stream()
+        long resolvedCases = alertRepository.findByStatusInOrderByCreatedAtDesc(List.of("RESOLVED", "ESCALATED"))
+                .stream()
                 .map(a -> (a.getPseudonym() != null && !a.getPseudonym().isBlank()) ? a.getPseudonym() : a.getAlertId())
                 .distinct().count();
 
@@ -1111,7 +1143,8 @@ public class CrisisAlertService {
                 "message", "Outreach invitation sent to student. Waiting for student to accept.");
     }
 
-    private void autoAcknowledgeCase(CrisisAlert alert, String professionalId, String sessionId, String outreachStatus) {
+    private void autoAcknowledgeCase(CrisisAlert alert, String professionalId, String sessionId,
+            String outreachStatus) {
         LocalDateTime now = LocalDateTime.now();
         alert.setStatus("ACKNOWLEDGED");
         alert.setAcknowledgedBy(professionalId);
@@ -1134,7 +1167,8 @@ public class CrisisAlertService {
             }
             if (!openSiblings.isEmpty()) {
                 alertRepository.saveAll(openSiblings);
-                log.info("Auto-acknowledged {} additional active alert(s) for pseudonym '{}'", openSiblings.size(), alert.getPseudonym());
+                log.info("Auto-acknowledged {} additional active alert(s) for pseudonym '{}'", openSiblings.size(),
+                        alert.getPseudonym());
             }
         }
     }
@@ -1210,7 +1244,8 @@ public class CrisisAlertService {
                     a.setResolutionNotes(appendDeduplicatedNote(existing, notes));
                 }
                 if (isFreshDeclineEvent && updatedDeclineCount >= 2) {
-                    String repeatNote = "Repeated consultation decline (#" + updatedDeclineCount + ") logged for student.";
+                    String repeatNote = "Repeated consultation decline (#" + updatedDeclineCount
+                            + ") logged for student.";
                     a.setResolutionNotes(appendDeduplicatedNote(a.getResolutionNotes(), repeatNote));
                 }
             }
@@ -1221,7 +1256,8 @@ public class CrisisAlertService {
     }
 
     /**
-     * Record a student consultation decline, incrementing cumulative decline tracking across open case alerts.
+     * Record a student consultation decline, incrementing cumulative decline
+     * tracking across open case alerts.
      */
     @Transactional
     public void recordStudentDecline(String sessionId, String notes, String declineReason) {
@@ -1290,7 +1326,8 @@ public class CrisisAlertService {
     }
 
     /**
-     * Execute an alternative support pathway for a student who declined synchronous consultation.
+     * Execute an alternative support pathway for a student who declined synchronous
+     * consultation.
      */
     @Transactional
     public Map<String, Object> applyAlternativeCare(String alertId, String actorUsername, Map<String, Object> payload) {
@@ -1319,9 +1356,14 @@ public class CrisisAlertService {
             }
             String studentUserId = resolveStudentUserIdForPseudonym(pseudonym);
             String careNote = payload.get("careNote") != null ? String.valueOf(payload.get("careNote")).trim() : "";
-            String exerciseCode = payload.get("exerciseCode") != null ? String.valueOf(payload.get("exerciseCode")).trim() : "grounding-54321";
-            String exerciseTitle = payload.get("exerciseTitle") != null ? String.valueOf(payload.get("exerciseTitle")).trim() : "5-4-3-2-1 Sensory Grounding";
-            String walkInInfo = payload.get("walkInInfo") != null ? String.valueOf(payload.get("walkInInfo")).trim() : "";
+            String exerciseCode = payload.get("exerciseCode") != null
+                    ? String.valueOf(payload.get("exerciseCode")).trim()
+                    : "grounding-54321";
+            String exerciseTitle = payload.get("exerciseTitle") != null
+                    ? String.valueOf(payload.get("exerciseTitle")).trim()
+                    : "5-4-3-2-1 Sensory Grounding";
+            String walkInInfo = payload.get("walkInInfo") != null ? String.valueOf(payload.get("walkInInfo")).trim()
+                    : "";
 
             ChatSessionResponse careSession = chatService.dispatchCarePackageSession(
                     studentUserId,
@@ -1333,10 +1375,10 @@ public class CrisisAlertService {
                     careNote,
                     exerciseCode,
                     exerciseTitle,
-                    walkInInfo
-            );
+                    walkInInfo);
 
-            String auditSummary = "Asynchronous Care Package sent by " + actorFullName + " (Recommended tool: " + exerciseTitle + ").";
+            String auditSummary = "Asynchronous Care Package sent by " + actorFullName + " (Recommended tool: "
+                    + exerciseTitle + ").";
             for (CrisisAlert a : targetAlerts) {
                 a.setStatus("ACKNOWLEDGED");
                 if (a.getAcknowledgedBy() == null || a.getAcknowledgedBy().isBlank()) {
@@ -1376,8 +1418,10 @@ public class CrisisAlertService {
             String targetDisplayName = targetUser.getFullName() != null && !targetUser.getFullName().isBlank()
                     ? targetUser.getFullName()
                     : targetUsername;
-            String handoffNote = payload.get("handoffNote") != null ? String.valueOf(payload.get("handoffNote")).trim() : "";
-            boolean sendGentleInvite = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("sendGentleInvite", "false")));
+            String handoffNote = payload.get("handoffNote") != null ? String.valueOf(payload.get("handoffNote")).trim()
+                    : "";
+            boolean sendGentleInvite = Boolean
+                    .parseBoolean(String.valueOf(payload.getOrDefault("sendGentleInvite", "false")));
 
             String auditSummary = "Case reassigned from " + actorFullName + " to " + targetDisplayName + "."
                     + (!handoffNote.isBlank() ? " Handoff note: " + handoffNote : "");
@@ -1403,7 +1447,8 @@ public class CrisisAlertService {
             resp.put("assignedToName", targetDisplayName);
 
             if (sendGentleInvite && pseudonym != null && !pseudonym.isBlank()) {
-                Map<String, Object> inviteRes = initiateChatFromAlert(alert.getAlertId(), targetUsername, targetDisplayName, true);
+                Map<String, Object> inviteRes = initiateChatFromAlert(alert.getAlertId(), targetUsername,
+                        targetDisplayName, true);
                 resp.put("inviteStatus", inviteRes.get("status"));
                 resp.put("sessionId", inviteRes.get("sessionId"));
                 resp.put("message", "Case reassigned to " + targetDisplayName + " and check-in invitation sent.");
@@ -1431,7 +1476,8 @@ public class CrisisAlertService {
                 a.setAlternativeActionAt(now);
                 a.setAlternativeActionBy(actorUsername);
                 a.setAlternativeCareNote(watchNote);
-                a.setResolutionNotes(appendDeduplicatedNote(a.getResolutionNotes(), "Passive Safety Watch: " + watchNote));
+                a.setResolutionNotes(
+                        appendDeduplicatedNote(a.getResolutionNotes(), "Passive Safety Watch: " + watchNote));
             }
             alertRepository.saveAll(targetAlerts);
 
@@ -1446,7 +1492,8 @@ public class CrisisAlertService {
     }
 
     private String resolveStudentUserIdForPseudonym(String pseudonym) {
-        if (pseudonym == null || pseudonym.isBlank()) return null;
+        if (pseudonym == null || pseudonym.isBlank())
+            return null;
         try {
             String fromPost = postRepository.findFirstByPseudonymOrderByCreatedAtDesc(pseudonym)
                     .map(p -> p.getOwnerUsername())
@@ -1465,7 +1512,8 @@ public class CrisisAlertService {
     }
 
     private int countDeclinedSessionsForStudent(String pseudonym) {
-        if (pseudonym == null || pseudonym.isBlank()) return 0;
+        if (pseudonym == null || pseudonym.isBlank())
+            return 0;
         List<ChatSession> pSessions = sessionRepository.findByStudentPseudonymOrderByCreatedAtDesc(pseudonym);
         Set<String> declinedSessionIds = new HashSet<>();
         for (ChatSession s : pSessions) {
@@ -1490,7 +1538,8 @@ public class CrisisAlertService {
                 ? countDeclinedSessionsForStudent(a.getPseudonym())
                 : 0;
         int count = Math.max(alertStored, fromSessions);
-        if (count == 0 && ("DECLINED".equalsIgnoreCase(a.getOutreachStatus()) || "ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus()))) {
+        if (count == 0 && ("DECLINED".equalsIgnoreCase(a.getOutreachStatus())
+                || "ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus()))) {
             count = 1;
         }
         return count;
@@ -1499,7 +1548,8 @@ public class CrisisAlertService {
     // ── EMAIL NOTIFICATION TO PROFESSIONALS ──
 
     /**
-     * Dispatch crisis alert email to all active professionals with an email address.
+     * Dispatch crisis alert email to all active professionals with an email
+     * address.
      * Runs asynchronously so it never blocks the alert creation flow.
      */
     private void notifyProfessionalsByEmail(CrisisAlert alert) {
@@ -1516,8 +1566,7 @@ public class CrisisAlertService {
             }
 
             List<User> professionals = userRepository.findByRoleInAndActiveTrueAndEmailIsNotNull(
-                    List.of("PROFESSIONAL", "SUPER_ADMIN")
-            );
+                    List.of("PROFESSIONAL", "SUPER_ADMIN"));
             if (professionals.isEmpty()) {
                 log.info("No active professionals with email found — crisis alert email skipped for alert {}",
                         alert.getAlertId());
@@ -1538,8 +1587,7 @@ public class CrisisAlertService {
                             alert.getEmotionTag(),
                             alert.getEnergyScore(),
                             alert.getFlaggedKeywords(),
-                            alert.getAlertId()
-                    );
+                            alert.getAlertId());
                     dispatched++;
                     log.info("📧 Dispatched crisis alert {} to {} ({}, role={})",
                             alert.getAlertId(), pro.getEmail(), pro.getFullName(), pro.getRole());
@@ -1681,7 +1729,8 @@ public class CrisisAlertService {
     }
 
     public static String cleanLegacyResolutionNotes(String notes) {
-        if (notes == null || notes.isBlank()) return null;
+        if (notes == null || notes.isBlank())
+            return null;
 
         List<String> rawParts = new ArrayList<>();
         for (String line : notes.split("\\r?\\n")) {
@@ -1707,8 +1756,8 @@ public class CrisisAlertService {
             }
         }
 
-        boolean hasClosed = unique.stream().anyMatch(l ->
-                l.toLowerCase().contains("session closed") || l.toLowerCase().contains("concluded"));
+        boolean hasClosed = unique.stream()
+                .anyMatch(l -> l.toLowerCase().contains("session closed") || l.toLowerCase().contains("concluded"));
 
         List<String> filtered = new ArrayList<>();
         for (String item : unique) {
@@ -1726,7 +1775,8 @@ public class CrisisAlertService {
     }
 
     public static String appendDeduplicatedNote(String existing, String newNote) {
-        if (newNote == null || newNote.isBlank()) return existing;
+        if (newNote == null || newNote.isBlank())
+            return existing;
         String combined = (existing != null && !existing.isBlank()) ? existing + "\n" + newNote : newNote;
         return cleanLegacyResolutionNotes(combined);
     }

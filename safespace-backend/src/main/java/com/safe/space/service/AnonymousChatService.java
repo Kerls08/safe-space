@@ -289,8 +289,10 @@ public class AnonymousChatService {
     }
 
     /**
-     * Dispatch a one-way Asynchronous Care Package to a student who declined live chat.
-     * Does not open an active two-way session and places zero pressure on the student to reply.
+     * Dispatch a one-way Asynchronous Care Package to a student who declined live
+     * chat.
+     * Does not open an active two-way session and places zero pressure on the
+     * student to reply.
      */
     @Transactional
     public ChatSessionResponse dispatchCarePackageSession(
@@ -314,7 +316,8 @@ public class AnonymousChatService {
         }
 
         String safeCode = (exerciseCode != null && !exerciseCode.isBlank()) ? exerciseCode.trim() : "grounding-54321";
-        String safeTitle = (exerciseTitle != null && !exerciseTitle.isBlank()) ? exerciseTitle.trim() : "5-4-3-2-1 Sensory Grounding";
+        String safeTitle = (exerciseTitle != null && !exerciseTitle.isBlank()) ? exerciseTitle.trim()
+                : "5-4-3-2-1 Sensory Grounding";
         String safeWalkIn = (walkInInfo != null && !walkInInfo.isBlank()) ? walkInInfo.trim() : null;
         if (safeWalkIn != null && safeWalkIn.length() > 550) {
             safeWalkIn = safeWalkIn.substring(0, 550);
