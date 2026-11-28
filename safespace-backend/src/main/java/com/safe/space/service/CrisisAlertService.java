@@ -156,7 +156,8 @@ public class CrisisAlertService {
     /**
      * Startup alignment: Calibrates existing alerts and posts in the database
      * to match the clinical crisis severity standards:
-     * - CRISIS_POST with explicit keywords ("die", "suicide", "kill", etc.) → CRITICAL
+     * - CRISIS_POST with explicit keywords ("die", "suicide", "kill", etc.) →
+     * CRITICAL
      * - HIGH_ENERGY_POST (non-crisis venting) → capped at HIGH
      */
     @PostConstruct
@@ -190,7 +191,8 @@ public class CrisisAlertService {
                     targetSess = sessionRepository.findBySessionId(a.getChatSessionId()).orElse(null);
                 }
                 if (targetSess == null && a.getPseudonym() != null && !a.getPseudonym().isBlank()) {
-                    List<ChatSession> pSessions = sessionRepository.findByStudentPseudonymOrderByCreatedAtDesc(a.getPseudonym());
+                    List<ChatSession> pSessions = sessionRepository
+                            .findByStudentPseudonymOrderByCreatedAtDesc(a.getPseudonym());
                     if (!pSessions.isEmpty()) {
                         targetSess = pSessions.get(0);
                         a.setChatSessionId(targetSess.getSessionId());
@@ -988,7 +990,8 @@ public class CrisisAlertService {
         }
 
         // Check if student already has an open session (WAITING, INVITED, or ACTIVE)
-        List<ChatSession> openSessions = new ArrayList<>(sessionRepository.findOpenSessionsForStudent(studentUserId, alert.getPseudonym()));
+        List<ChatSession> openSessions = new ArrayList<>(
+                sessionRepository.findOpenSessionsForStudent(studentUserId, alert.getPseudonym()));
 
         if (openSessions.isEmpty()) {
             String directSessionId = alert.getChatSessionId() != null && !alert.getChatSessionId().isBlank()
@@ -1006,7 +1009,8 @@ public class CrisisAlertService {
         if (!openSessions.isEmpty()) {
             ChatSession existing = openSessions.get(0);
 
-            // Case 1: Student is WAITING (they voluntarily started a chat and are waiting in queue)
+            // Case 1: Student is WAITING (they voluntarily started a chat and are waiting
+            // in queue)
             if ("WAITING".equals(existing.getStatus())) {
                 ChatSessionResponse accepted = chatService.acceptSession(
                         existing.getSessionId(), professionalId, professionalName);
@@ -1038,22 +1042,26 @@ public class CrisisAlertService {
 
             // Case 3: Session is ACTIVE with ANOTHER professional
             if ("ACTIVE".equals(existing.getStatus()) && !professionalId.equals(existing.getProfessionalId())) {
-                String assignedName = existing.getProfessionalName() != null ? existing.getProfessionalName() : existing.getProfessionalId();
+                String assignedName = existing.getProfessionalName() != null ? existing.getProfessionalName()
+                        : existing.getProfessionalId();
                 return Map.of(
                         "status", "already_active_with_other",
                         "sessionId", existing.getSessionId(),
                         "professionalName", assignedName,
-                        "message", "This student is currently in an active counseling session with " + assignedName + ".");
+                        "message",
+                        "This student is currently in an active counseling session with " + assignedName + ".");
             }
 
             // Case 4: Session is INVITED by ANOTHER professional
             if ("INVITED".equals(existing.getStatus()) && !professionalId.equals(existing.getProfessionalId())) {
-                String assignedName = existing.getProfessionalName() != null ? existing.getProfessionalName() : existing.getProfessionalId();
+                String assignedName = existing.getProfessionalName() != null ? existing.getProfessionalName()
+                        : existing.getProfessionalId();
                 return Map.of(
                         "status", "already_invited_by_other",
                         "sessionId", existing.getSessionId(),
                         "professionalName", assignedName,
-                        "message", "An outreach invitation was already sent to this student by " + assignedName + " (pending response).");
+                        "message", "An outreach invitation was already sent to this student by " + assignedName
+                                + " (pending response).");
             }
 
             // Case 5: Session is INVITED by THIS professional
@@ -1068,21 +1076,24 @@ public class CrisisAlertService {
                         "sessionId", existing.getSessionId(),
                         "pseudonym", existing.getStudentPseudonym(),
                         "professionalName", professionalName,
-                        "message", "An outreach invitation is already pending with this student. Awaiting student response.");
+                        "message",
+                        "An outreach invitation is already pending with this student. Awaiting student response.");
             }
         }
 
         // Check if student declined outreach unless force is requested
         if (!force) {
             int totalDeclines = computeEffectiveDeclineCount(alert);
-            List<ChatSession> pastSessions = sessionRepository.findByStudentPseudonymOrderByCreatedAtDesc(alert.getPseudonym());
+            List<ChatSession> pastSessions = sessionRepository
+                    .findByStudentPseudonymOrderByCreatedAtDesc(alert.getPseudonym());
             ChatSession latestDeclined = pastSessions.stream()
                     .filter(s -> "DECLINED".equalsIgnoreCase(s.getStatus()))
                     .findFirst()
                     .orElse(null);
 
             boolean isCurrentlyDeclinedState = (latestDeclined != null && !pastSessions.isEmpty()
-                    && ("DECLINED".equalsIgnoreCase(pastSessions.get(0).getStatus()) || "CARE_PACKAGE".equalsIgnoreCase(pastSessions.get(0).getStatus())))
+                    && ("DECLINED".equalsIgnoreCase(pastSessions.get(0).getStatus())
+                            || "CARE_PACKAGE".equalsIgnoreCase(pastSessions.get(0).getStatus())))
                     || "DECLINED".equalsIgnoreCase(alert.getOutreachStatus())
                     || "ALT_CARE_SENT".equalsIgnoreCase(alert.getOutreachStatus())
                     || totalDeclines > 0;
@@ -1100,7 +1111,9 @@ public class CrisisAlertService {
                         ? alert.getLastDeclinedAt().toString()
                         : (latestDeclined != null && latestDeclined.getClosedAt() != null
                                 ? latestDeclined.getClosedAt().toString()
-                                : (latestDeclined != null && latestDeclined.getCreatedAt() != null ? latestDeclined.getCreatedAt().toString() : ""));
+                                : (latestDeclined != null && latestDeclined.getCreatedAt() != null
+                                        ? latestDeclined.getCreatedAt().toString()
+                                        : ""));
 
                 Map<String, Object> guardResp = new LinkedHashMap<>();
                 guardResp.put("status", "recently_declined");
@@ -1113,13 +1126,17 @@ public class CrisisAlertService {
                 guardResp.put("declinedAt", declinedTime);
                 guardResp.put("severity", alert.getSeverity());
                 guardResp.put("message", safeCount >= 2
-                        ? "Student " + alert.getPseudonym() + " has declined outreach " + safeCount + " times (" + reason + "). Consider dispatching an Asynchronous Care Package or reassigning a colleague instead of repeating live chat requests."
-                        : "Student " + alert.getPseudonym() + " declined outreach (" + reason + "). Repeated live invitations may feel intrusive.");
+                        ? "Student " + alert.getPseudonym() + " has declined outreach " + safeCount + " times ("
+                                + reason
+                                + "). Consider dispatching an Asynchronous Care Package or reassigning a colleague instead of repeating live chat requests."
+                        : "Student " + alert.getPseudonym() + " declined outreach (" + reason
+                                + "). Repeated live invitations may feel intrusive.");
                 return guardResp;
             }
         }
 
-        // Case 6: No open session exists -> Create gentle outreach invitation (status = INVITED)
+        // Case 6: No open session exists -> Create gentle outreach invitation (status =
+        // INVITED)
         String topic = "[Crisis Outreach] " + (alert.getTitle() != null ? alert.getTitle() : "Counselor Check-in");
         ChatSessionResponse inviteSession = chatService.createOutreachInvite(
                 studentUserId,
@@ -1132,7 +1149,8 @@ public class CrisisAlertService {
 
         autoAcknowledgeCase(alert, professionalId, inviteSession.getSessionId(), "INVITED");
 
-        log.info("Crisis outreach invitation created: alertId={}, sessionId={}, professional={}, pseudonym={}, force={}",
+        log.info(
+                "Crisis outreach invitation created: alertId={}, sessionId={}, professional={}, pseudonym={}, force={}",
                 alertId, inviteSession.getSessionId(), professionalName, alert.getPseudonym(), force);
 
         return Map.of(
@@ -1623,7 +1641,8 @@ public class CrisisAlertService {
             sess = sessionRepository.findBySessionId(a.getReferenceId()).orElse(null);
         }
         if (sess == null && a.getPseudonym() != null && !a.getPseudonym().isBlank()) {
-            List<com.safe.space.model.ChatSession> pSessions = sessionRepository.findByStudentPseudonymOrderByCreatedAtDesc(a.getPseudonym());
+            List<com.safe.space.model.ChatSession> pSessions = sessionRepository
+                    .findByStudentPseudonymOrderByCreatedAtDesc(a.getPseudonym());
             if (!pSessions.isEmpty()) {
                 sess = pSessions.get(0);
             }
@@ -1635,7 +1654,8 @@ public class CrisisAlertService {
             } else if ("DECLINED".equals(sessStatus)) {
                 outreachStatus = "ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus()) ? "ALT_CARE_SENT" : "DECLINED";
             } else if ("ACTIVE".equals(sessStatus) && !sess.isDeletedByStudent()) {
-                if ("ACTIVE".equals(a.getStatus()) && (a.getAcknowledgedBy() == null || a.getAcknowledgedBy().isBlank())) {
+                if ("ACTIVE".equals(a.getStatus())
+                        && (a.getAcknowledgedBy() == null || a.getAcknowledgedBy().isBlank())) {
                     outreachStatus = "NONE";
                 } else {
                     outreachStatus = "ACTIVE";
@@ -1645,7 +1665,8 @@ public class CrisisAlertService {
             } else if ("INVITED".equals(sessStatus) && !sess.isDeletedByStudent()) {
                 outreachStatus = "INVITED";
             } else if (sess.isDeletedByStudent() || "CLOSED".equals(sessStatus)) {
-                if ("DECLINED".equalsIgnoreCase(a.getOutreachStatus()) || "ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus())) {
+                if ("DECLINED".equalsIgnoreCase(a.getOutreachStatus())
+                        || "ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus())) {
                     outreachStatus = a.getOutreachStatus();
                 } else {
                     outreachStatus = "CONCLUDED";

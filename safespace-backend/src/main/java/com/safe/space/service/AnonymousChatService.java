@@ -273,7 +273,8 @@ public class AnonymousChatService {
                 .build();
         messageRepository.save(sysMsg);
 
-        log.info("Outreach invite declined: sessionId={}, student={}, reason={}", sessionId, studentUserId, normalizedReason);
+        log.info("Outreach invite declined: sessionId={}, student={}, reason={}", sessionId, studentUserId,
+                normalizedReason);
 
         try {
             CrisisAlertService alertSvc = crisisAlertServiceProvider.getIfAvailable();
@@ -641,7 +642,8 @@ public class AnonymousChatService {
         return sessionRepository.findByStudentPseudonymAndDeletedByStudentFalseOrderByCreatedAtDesc(pseudonym).stream()
                 .map(s -> {
                     long unread = 0;
-                    if ("ACTIVE".equals(s.getStatus()) || "WAITING".equals(s.getStatus()) || "CARE_PACKAGE".equals(s.getStatus())) {
+                    if ("ACTIVE".equals(s.getStatus()) || "WAITING".equals(s.getStatus())
+                            || "CARE_PACKAGE".equals(s.getStatus())) {
                         unread = messageRepository.countBySessionIdAndSenderTypeNotAndReadFalse(
                                 s.getSessionId(), "student");
                     }
@@ -661,7 +663,8 @@ public class AnonymousChatService {
         return sessionRepository.findByStudentUserIdAndDeletedByStudentFalseOrderByCreatedAtDesc(userId).stream()
                 .map(s -> {
                     long unread = 0;
-                    if ("ACTIVE".equals(s.getStatus()) || "WAITING".equals(s.getStatus()) || "CARE_PACKAGE".equals(s.getStatus())) {
+                    if ("ACTIVE".equals(s.getStatus()) || "WAITING".equals(s.getStatus())
+                            || "CARE_PACKAGE".equals(s.getStatus())) {
                         unread = messageRepository.countBySessionIdAndSenderTypeNotAndReadFalse(
                                 s.getSessionId(), "student");
                     }
