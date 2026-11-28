@@ -14,7 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -285,7 +287,12 @@ public class DashboardService {
                 .build();
     }
 
-    // ── 4. MONTHLY REPORT ──
+    // ── 4. SITUATIONER REPORT (MONTHLY & FLEXIBLE DATE-RANGE) ──
+
+    private static final DateTimeFormatter SHORT_DATE_FMT =
+            DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH);
+    private static final DateTimeFormatter COMPACT_DATE_FMT =
+            DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ENGLISH);
 
     @Transactional(readOnly = true)
     public MonthlyReportResponse getMonthlyReport(int year, int month, User currentUser) {
@@ -295,16 +302,61 @@ public class DashboardService {
         if (month < 1 || month > 12) {
             month = LocalDate.now().getMonthValue();
         }
-
         LocalDate firstDay = LocalDate.of(year, month, 1);
         LocalDate lastDay = firstDay.withDayOfMonth(firstDay.lengthOfMonth());
-        LocalDateTime startOfMonth = firstDay.atStartOfDay();
-        LocalDateTime endOfMonth = lastDay.atTime(LocalTime.MAX);
+        return getSituationerReport(firstDay, lastDay, currentUser);
+    }
 
-        String monthName = firstDay.getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + " " + year;
+    @Transactional(readOnly = true)
+    public MonthlyReportResponse getSituationerReport(LocalDate startDay, LocalDate endDay, User currentUser) {
+        if (startDay == null || endDay == null) {
+            throw new IllegalArgumentException("Start date and end date are required.");
+        }
+        if (startDay.isAfter(endDay)) {
+            throw new IllegalArgumentException("Start date cannot be after end date.");
+        }
+        long totalDays = ChronoUnit.DAYS.between(startDay, endDay) + 1;
+        if (totalDays > 366) {
+            throw new IllegalArgumentException("Reporting window cannot exceed 366 days. Please select a range of one year or less.");
+        }
 
-        // 1. Fetch Month Posts
-        List<Post> posts = postRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(startOfMonth, endOfMonth);
+        boolean isFullCalendarMonth = startDay.getDayOfMonth() == 1
+                && startDay.getYear() == endDay.getYear()
+                && startDay.getMonth() == endDay.getMonth()
+                && endDay.getDayOfMonth() == startDay.lengthOfMonth();
+
+        int year = startDay.getYear();
+        int month = startDay.getMonthValue();
+
+        LocalDateTime startDateTime = startDay.atStartOfDay();
+        LocalDateTime endDateTime = endDay.atTime(LocalTime.MAX);
+
+        String monthName;
+        String periodLabel;
+        String reportTitle;
+        String referenceCode;
+
+        if (isFullCalendarMonth) {
+            monthName = startDay.getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + " " + year;
+            periodLabel = monthName;
+            reportTitle = "MONTHLY STUDENT MENTAL HEALTH & EMOTIONAL SITUATIONER";
+            referenceCode = String.format("USTP-BAL-%d-%02d", year, month);
+        } else if (totalDays == 1) {
+            String formattedDay = startDay.format(SHORT_DATE_FMT);
+            monthName = formattedDay;
+            periodLabel = formattedDay + " (1 day)";
+            reportTitle = "STUDENT MENTAL HEALTH & EMOTIONAL SITUATIONER";
+            referenceCode = "USTP-BAL-" + startDay.format(COMPACT_DATE_FMT);
+        } else {
+            String rangeText = startDay.format(SHORT_DATE_FMT) + " to " + endDay.format(SHORT_DATE_FMT);
+            monthName = rangeText;
+            periodLabel = rangeText + " (" + totalDays + " days)";
+            reportTitle = "STUDENT MENTAL HEALTH & EMOTIONAL SITUATIONER";
+            referenceCode = "USTP-BAL-" + startDay.format(COMPACT_DATE_FMT) + "-" + endDay.format(COMPACT_DATE_FMT);
+        }
+
+        // 1. Fetch Period Posts
+        List<Post> posts = postRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(startDateTime, endDateTime);
         long totalPosts = posts.size();
         long flaggedPosts = posts.stream().filter(Post::isFlagged).count();
 
@@ -358,13 +410,13 @@ public class DashboardService {
                 .sorted((a, b) -> Long.compare(b.getCount(), a.getCount()))
                 .collect(Collectors.toList());
 
-        // 3. Department & Academic Cohort Distribution (Cross-tabulated with Mood & Energy)
+        // 3. Department & Academic Cohort Distribution (with Ethical RA 10173 Small-Cohort K-Anonymity)
         Map<String, User> userMap = userRepository.findAll().stream()
                 .filter(u -> u.getUsername() != null)
                 .collect(Collectors.toMap(User::getUsername, u -> u, (u1, u2) -> u1));
 
-        Map<String, List<Post>> postsByDept = new HashMap<>();
-        Map<String, Long> yearCounts = new HashMap<>();
+        Map<String, List<Post>> rawPostsByDept = new HashMap<>();
+        Map<String, List<Post>> rawPostsByYear = new HashMap<>();
 
         for (Post p : posts) {
             String dept = "General / Unspecified";
@@ -374,9 +426,58 @@ public class DashboardService {
                 if (u.getDepartment() != null && !u.getDepartment().isBlank()) dept = u.getDepartment();
                 if (u.getYearLevel() != null && !u.getYearLevel().isBlank()) yearLvl = u.getYearLevel();
             }
-            postsByDept.computeIfAbsent(dept, k -> new ArrayList<>()).add(p);
-            yearCounts.put(yearLvl, yearCounts.getOrDefault(yearLvl, 0L) + 1);
+            rawPostsByDept.computeIfAbsent(dept, k -> new ArrayList<>()).add(p);
+            rawPostsByYear.computeIfAbsent(yearLvl, k -> new ArrayList<>()).add(p);
         }
+
+        // Ethical K-Anonymity rule on narrow/custom windows (< 28 days):
+        // Consolidate departments or year cohorts having fewer than 3 distinct student pseudonyms
+        // so administrative printouts never indirectly identify a lone student in a small program.
+        boolean applyNarrowCohortGuard = !isFullCalendarMonth && totalDays < 28;
+        boolean smallCohortMasked = false;
+
+        Map<String, List<Post>> postsByDept = new LinkedHashMap<>();
+        List<Post> pooledSmallDeptPosts = new ArrayList<>();
+
+        for (Map.Entry<String, List<Post>> e : rawPostsByDept.entrySet()) {
+            long distinctPseudos = e.getValue().stream()
+                    .map(Post::getPseudonym)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .count();
+            if (applyNarrowCohortGuard && distinctPseudos > 0 && distinctPseudos < 3) {
+                pooledSmallDeptPosts.addAll(e.getValue());
+                smallCohortMasked = true;
+            } else {
+                postsByDept.put(e.getKey(), e.getValue());
+            }
+        }
+        if (!pooledSmallDeptPosts.isEmpty()) {
+            postsByDept.put("Aggregated Small Cohorts (De-Identified < 3 Students)", pooledSmallDeptPosts);
+        }
+
+        Map<String, Long> yearCounts = new LinkedHashMap<>();
+        long pooledSmallYearCount = 0L;
+        for (Map.Entry<String, List<Post>> e : rawPostsByYear.entrySet()) {
+            long distinctPseudos = e.getValue().stream()
+                    .map(Post::getPseudonym)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .count();
+            if (applyNarrowCohortGuard && distinctPseudos > 0 && distinctPseudos < 3) {
+                pooledSmallYearCount += e.getValue().size();
+                smallCohortMasked = true;
+            } else {
+                yearCounts.put(e.getKey(), (long) e.getValue().size());
+            }
+        }
+        if (pooledSmallYearCount > 0) {
+            yearCounts.put("Aggregated Small Cohorts (De-Identified < 3 Students)", pooledSmallYearCount);
+        }
+
+        String privacyAdvisory = smallCohortMasked
+                ? "RA 10173 Small-Cohort Safeguard: because this custom reporting window spans fewer than 28 days, academic units and year cohorts with fewer than 3 active students were consolidated to prevent indirect re-identification."
+                : null;
 
         List<MonthlyReportResponse.DepartmentStat> deptStats = postsByDept.entrySet().stream()
                 .map(e -> {
@@ -406,7 +507,6 @@ public class DashboardService {
                     long eMod = deptPosts.stream().filter(p -> p.getEnergyScore() >= 4 && p.getEnergyScore() <= 7).count();
                     long eHigh = deptPosts.stream().filter(p -> p.getEnergyScore() >= 8 && p.getEnergyScore() <= 10).count();
 
-                    // Emotion breakdown within this specific department
                     Map<String, List<Post>> byEmotion = deptPosts.stream()
                             .filter(p -> p.getEmotionTag() != null && !p.getEmotionTag().isBlank())
                             .collect(Collectors.groupingBy(Post::getEmotionTag));
@@ -458,7 +558,7 @@ public class DashboardService {
                 .collect(Collectors.toList());
 
         // 4. Support Dialogues (Chat Sessions)
-        List<ChatSession> chats = chatSessionRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(startOfMonth, endOfMonth);
+        List<ChatSession> chats = chatSessionRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(startDateTime, endDateTime);
         long totalChats = chats.size();
         long activeChats = chats.stream().filter(c -> "ACTIVE".equalsIgnoreCase(c.getStatus())).count();
         long closedChats = chats.stream().filter(c -> "CLOSED".equalsIgnoreCase(c.getStatus())).count();
@@ -492,7 +592,7 @@ public class DashboardService {
                 .collect(Collectors.toList());
 
         // 5. Calm-Down Kits
-        List<CalmDownSession> kits = calmDownSessionRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(startOfMonth, endOfMonth);
+        List<CalmDownSession> kits = calmDownSessionRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(startDateTime, endDateTime);
         long kitPrescribed = kits.size();
         long kitCompleted = kits.stream().filter(CalmDownSession::isCompleted).count();
         double kitRate = kitPrescribed > 0
@@ -516,10 +616,9 @@ public class DashboardService {
                 .sorted((a, b) -> Long.compare(b.getPrescribedCount(), a.getPrescribedCount()))
                 .collect(Collectors.toList());
 
-        // 6. Crisis Incidents & Trigger Audit (Mapped from genuine CrisisAlert entities)
-        List<CrisisAlert> monthAlerts = crisisAlertRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(startOfMonth, endOfMonth);
+        // 6. Crisis Incidents & Trigger Audit
+        List<CrisisAlert> periodAlerts = crisisAlertRepository.findByCreatedAtBetweenOrderByCreatedAtDesc(startDateTime, endDateTime);
 
-        // Pseudonym to Department mapping
         Map<String, String> pseudonymDeptMap = new HashMap<>();
         for (Post p : posts) {
             if (p.getPseudonym() != null && p.getOwnerUsername() != null && userMap.containsKey(p.getOwnerUsername())) {
@@ -532,7 +631,7 @@ public class DashboardService {
 
         List<MonthlyReportResponse.CrisisIncidentItem> crisisItems = new ArrayList<>();
 
-        for (CrisisAlert alert : monthAlerts) {
+        for (CrisisAlert alert : periodAlerts) {
             String triage = alert.getStatus() != null ? alert.getStatus().toUpperCase() : "ACTIVE";
             String triageLabel = switch (triage) {
                 case "ACTIVE" -> "Needs Action";
@@ -565,7 +664,6 @@ public class DashboardService {
                 }
             } else {
                 officerName = "Unassigned (Pending Triage)";
-                officerPosition = null;
             }
 
             String sourceLabel = switch (alert.getAlertType() != null ? alert.getAlertType() : "") {
@@ -579,7 +677,9 @@ public class DashboardService {
             };
 
             ClinicalTriggerInfo triggerInfo = parseClinicalTrigger(alert);
-            String dept = alert.getPseudonym() != null ? pseudonymDeptMap.getOrDefault(alert.getPseudonym(), "General / Unspecified") : "General / Unspecified";
+            String dept = alert.getPseudonym() != null
+                    ? pseudonymDeptMap.getOrDefault(alert.getPseudonym(), "General / Unspecified")
+                    : "General / Unspecified";
 
             crisisItems.add(MonthlyReportResponse.CrisisIncidentItem.builder()
                     .incidentId(alert.getAlertId())
@@ -615,6 +715,9 @@ public class DashboardService {
             int s1 = severityOrder(a.getSeverity());
             int s2 = severityOrder(b.getSeverity());
             if (s1 != s2) return s1 - s2;
+            if (a.getTimestamp() == null && b.getTimestamp() == null) return 0;
+            if (a.getTimestamp() == null) return 1;
+            if (b.getTimestamp() == null) return -1;
             return b.getTimestamp().compareTo(a.getTimestamp());
         });
 
@@ -624,13 +727,19 @@ public class DashboardService {
         long crisisEscalated = crisisItems.stream().filter(c -> "ESCALATED".equalsIgnoreCase(c.getTriageStatus())).count();
         long crisisReviewed = crisisInProgress + crisisResolved + crisisEscalated;
 
-        // 7. Clinical Observations
+        // 7. Period-Aware Clinical Observations
         List<String> observations = new ArrayList<>();
         if (totalPosts == 0) {
-            observations.add("No student expressions were logged on the platform during the month of " + monthName + ".");
+            String emptyWindowPhrase = isFullCalendarMonth
+                    ? "the month of " + monthName
+                    : "the reporting period (" + periodLabel + ")";
+            observations.add("No student expressions were logged on Safe Space during " + emptyWindowPhrase + ".");
         } else {
-            observations.add(String.format("During %s, SafeSpace logged %d student expressions across %d active students with an aggregate Campus Emotional Energy index of %.1f/10 (%s).",
-                    monthName, totalPosts, uniqueStudents, avgEnergy, climateStatus));
+            String windowOpener = isFullCalendarMonth
+                    ? "During " + monthName
+                    : "From " + periodLabel;
+            observations.add(String.format("%s, Safe Space logged %d student expressions across %d active students with an aggregate Campus Emotional Energy index of %.1f/10 (%s).",
+                    windowOpener, totalPosts, uniqueStudents, avgEnergy, climateStatus));
 
             if (!emotionStats.isEmpty()) {
                 MonthlyReportResponse.EmotionStat topEmotion = emotionStats.get(0);
@@ -644,24 +753,24 @@ public class DashboardService {
 
             if (!deptStats.isEmpty()) {
                 MonthlyReportResponse.DepartmentStat topDept = deptStats.get(0);
-                observations.add(String.format("Highest student engagement was observed in %s (%d expressions, %.1f%% of campus volume; emotional energy baseline: %.1f/10 - %s).",
+                observations.add(String.format("Highest student engagement was observed in %s (%d expressions, %.1f%% of campus volume; emotional energy baseline: %.1f/10, %s).",
                         topDept.getDepartment(), topDept.getExpressionCount(), topDept.getPercentage(), topDept.getAvgEnergyScore(), topDept.getClimateStatus()));
             }
 
             if (!crisisItems.isEmpty()) {
-                observations.add(String.format("Crisis sentinel intercepted %d high-risk alerts: %d require immediate triage, %d are under active casework, and %d have been successfully resolved or escalated.",
+                observations.add(String.format("Crisis sentinel intercepted %d high-risk alerts: %d require immediate triage, %d are under active casework, and %d have been resolved or escalated.",
                         crisisItems.size(), crisisPending, crisisInProgress, crisisResolved + crisisEscalated));
             } else {
-                observations.add("Zero critical crisis incidents were detected during this reporting cycle, demonstrating emotional baseline stability.");
+                observations.add("Zero critical crisis incidents were detected during this reporting window, indicating baseline emotional stability.");
             }
 
             if (kitPrescribed > 0) {
-                observations.add(String.format("Adaptive grounding kit interventions recorded %d prescriptions with an overall completion efficacy of %.1f%% (%d completions).",
+                observations.add(String.format("Calm-Down Kit interventions recorded %d sessions with an overall completion rate of %.1f%% (%d completions).",
                         kitPrescribed, kitRate, kitCompleted));
             }
 
             if (totalChats > 0) {
-                observations.add(String.format("Professional support dialogues engaged %d sessions (average dialogue depth: %.1f messages), ensuring psychological safety without breaking anonymity.",
+                observations.add(String.format("Professional support dialogues engaged %d sessions (average dialogue depth: %.1f messages) while preserving student anonymity.",
                         totalChats, avgMsgs));
             }
         }
@@ -669,18 +778,18 @@ public class DashboardService {
         // 8. Institutional Recommendations
         List<String> recommendations = new ArrayList<>();
         if (energyHighPct >= 30.0 || flaggedPosts > 0) {
-            recommendations.add("Schedule proactive stress-deceleration and test-anxiety coping sessions with academic units experiencing heightened emotional energy.");
+            recommendations.add("Schedule proactive stress-reduction and exam-coping sessions with academic units experiencing heightened emotional energy.");
         }
         if (!emotionStats.isEmpty() && emotionStats.get(0).getEmotion().equalsIgnoreCase("Anxious")) {
-            recommendations.add("Deploy targeted psychoeducational campaigns addressing academic workload management and peer-support dynamics across campus bulletin channels.");
+            recommendations.add("Deploy targeted psychoeducational campaigns addressing academic workload management and peer-support channels across campus.");
         } else if (!emotionStats.isEmpty() && emotionStats.get(0).getEmotion().equalsIgnoreCase("Lonely")) {
-            recommendations.add("Coordinate with student organizations to initiate campus connectivity and communal engagement activities to mitigate isolation.");
+            recommendations.add("Coordinate with student organizations to initiate campus connectivity and peer engagement activities.");
         }
         if (crisisPending > 0) {
-            recommendations.add(String.format("Prioritize immediate triage and review for the %d pending crisis alert(s) in the psychometrician priority queue.", crisisPending));
+            recommendations.add(String.format("Prioritize immediate triage and review for the %d pending crisis alert(s) in the counseling staff queue.", crisisPending));
         }
-        recommendations.add("Maintain continuous monitoring of anonymous student expressions leading up to institutional examination and project defense milestones.");
-        recommendations.add("Promote SafeSpace grounding kit exercises in student orientations to reinforce proactive self-regulation habits.");
+        recommendations.add("Maintain continuous monitoring of anonymous student expressions across examination, thesis, and capstone defense windows.");
+        recommendations.add("Encourage personalized Calm-Down Kit usage during student orientations to support healthy self-regulation routines.");
 
         String genName = (currentUser != null && currentUser.getFullName() != null && !currentUser.getFullName().isBlank())
                 ? currentUser.getFullName()
@@ -693,8 +802,15 @@ public class DashboardService {
                 .year(year)
                 .month(month)
                 .monthName(monthName)
-                .startDate(firstDay.toString())
-                .endDate(lastDay.toString())
+                .startDate(startDay.toString())
+                .endDate(endDay.toString())
+                .customRange(!isFullCalendarMonth)
+                .totalDays(totalDays)
+                .reportTitle(reportTitle)
+                .periodLabel(periodLabel)
+                .referenceCode(referenceCode)
+                .smallCohortMasked(smallCohortMasked)
+                .privacyAdvisory(privacyAdvisory)
                 .institution("University of Science and Technology of Southern Philippines")
                 .campus("Balubal Campus, Cagayan de Oro City")
                 .departmentUnit("Guidance and Counseling Center / Psychometrician Unit")

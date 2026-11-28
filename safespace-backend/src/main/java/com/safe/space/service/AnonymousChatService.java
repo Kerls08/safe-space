@@ -235,15 +235,28 @@ public class AnonymousChatService {
      */
     @Transactional
     public ChatSessionResponse declineInvite(String sessionId, String studentUserId) {
+        return declineInvite(sessionId, studentUserId, null);
+    }
+
+    @Transactional
+    public ChatSessionResponse declineInvite(String sessionId, String studentUserId, String declineReason) {
         ChatSession session = findSession(sessionId);
 
         if (!"INVITED".equals(session.getStatus())) {
             throw new IllegalStateException("Session is not in INVITED status. Current: " + session.getStatus());
         }
 
+        String normalizedReason = (declineReason != null && !declineReason.isBlank())
+                ? declineReason.trim()
+                : "Prefers to vent only";
+        if (normalizedReason.length() > 180) {
+            normalizedReason = normalizedReason.substring(0, 180);
+        }
+
         session.setStatus("DECLINED");
         session.setClosedBy("student_declined");
         session.setClosedAt(LocalDateTime.now());
+        session.setDeclineReason(normalizedReason);
         session.setMessageCount(session.getMessageCount() + 1);
         sessionRepository.save(session);
 
@@ -254,25 +267,110 @@ public class AnonymousChatService {
                 .sessionId(sessionId)
                 .senderType("system")
                 .senderName("System")
-                .content("Student politely declined the invitation (prefers to vent only).")
+                .content("Student declined live consultation (" + normalizedReason + ").")
                 .read(true)
                 .delivered(true)
                 .build();
         messageRepository.save(sysMsg);
 
-        log.info("Outreach invite declined: sessionId={}, student={}", sessionId, studentUserId);
+        log.info("Outreach invite declined: sessionId={}, student={}, reason={}", sessionId, studentUserId, normalizedReason);
 
         try {
             CrisisAlertService alertSvc = crisisAlertServiceProvider.getIfAvailable();
             if (alertSvc != null) {
                 alertSvc.updateAlertOutreachStatus(sessionId, "DECLINED",
-                        "Student declined counseling outreach (prefers to vent only).");
+                        "Student declined counseling outreach (" + normalizedReason + ").");
             }
         } catch (Exception e) {
             log.warn("Could not update linked alert on decline: {}", e.getMessage());
         }
 
         return toSessionResponse(session, 0);
+    }
+
+    /**
+     * Dispatch a one-way Asynchronous Care Package to a student who declined live chat.
+     * Does not open an active two-way session and places zero pressure on the student to reply.
+     */
+    @Transactional
+    public ChatSessionResponse dispatchCarePackageSession(
+            String studentUserId,
+            String pseudonym,
+            String emotionTag,
+            Integer energyScore,
+            String professionalId,
+            String professionalName,
+            String careNote,
+            String exerciseCode,
+            String exerciseTitle,
+            String walkInInfo) {
+
+        LocalDateTime now = LocalDateTime.now();
+        String safeNote = (careNote != null && !careNote.isBlank())
+                ? careNote.trim()
+                : "Thank you for sharing on Safe Space. There is no pressure to reply or join a live chat. Whenever you want quiet support, self-guided exercises and campus walk-in counseling remain open to you.";
+        if (safeNote.length() > 1400) {
+            safeNote = safeNote.substring(0, 1400);
+        }
+
+        String safeCode = (exerciseCode != null && !exerciseCode.isBlank()) ? exerciseCode.trim() : "grounding-54321";
+        String safeTitle = (exerciseTitle != null && !exerciseTitle.isBlank()) ? exerciseTitle.trim() : "5-4-3-2-1 Sensory Grounding";
+        String safeWalkIn = (walkInInfo != null && !walkInInfo.isBlank()) ? walkInInfo.trim() : null;
+        if (safeWalkIn != null && safeWalkIn.length() > 550) {
+            safeWalkIn = safeWalkIn.substring(0, 550);
+        }
+
+        String sessionId = "care-" + Long.toString(System.currentTimeMillis(), 36)
+                + "-" + UUID.randomUUID().toString().substring(0, 8);
+
+        ChatSession careSession = ChatSession.builder()
+                .sessionId(sessionId)
+                .studentPseudonym(pseudonym)
+                .studentUserId(studentUserId)
+                .professionalId(professionalId)
+                .professionalName(professionalName)
+                .status("CARE_PACKAGE")
+                .topic("Self-Guided Care Note from " + professionalName)
+                .emotionTag(emotionTag)
+                .energyScore(energyScore)
+                .crisisFlag(false)
+                .messageCount(1)
+                .closedBy("async_care_package")
+                .closedAt(now)
+                .carePackageExerciseCode(safeCode)
+                .carePackageExerciseTitle(safeTitle)
+                .carePackageNote(safeNote)
+                .carePackageWalkInInfo(safeWalkIn)
+                .carePackageSentAt(now)
+                .carePackageSentBy(professionalName)
+                .build();
+
+        sessionRepository.save(careSession);
+
+        StringBuilder msgBuilder = new StringBuilder();
+        msgBuilder.append(safeNote);
+        msgBuilder.append("\n\nSuggested Self-Guided Tool: ").append(safeTitle);
+        if (safeWalkIn != null && !safeWalkIn.isBlank()) {
+            msgBuilder.append("\nOffline / Walk-In Option: ").append(safeWalkIn);
+        }
+
+        String msgId = "msg-" + Long.toString(System.currentTimeMillis(), 36)
+                + "-" + UUID.randomUUID().toString().substring(0, 6);
+        ChatMessage careMsg = ChatMessage.builder()
+                .messageId(msgId)
+                .sessionId(sessionId)
+                .senderType("professional")
+                .senderName(professionalName)
+                .content(msgBuilder.toString())
+                .read(false)
+                .delivered(true)
+                .build();
+        messageRepository.save(careMsg);
+
+        log.info("Asynchronous care package dispatched: sessionId={}, pseudonym={}, professional={}, exercise={}",
+                sessionId, pseudonym, professionalName, safeCode);
+
+        return toSessionResponse(careSession, 1);
     }
 
     /**
@@ -437,15 +535,28 @@ public class AnonymousChatService {
             session.setDeletedByStudent(true);
 
             // If outreach check-in was pending or declined, inform CrisisAlertService
-            if ("INVITED".equalsIgnoreCase(session.getStatus()) || "DECLINED".equalsIgnoreCase(session.getStatus())) {
+            if ("INVITED".equalsIgnoreCase(session.getStatus())) {
+                session.setStatus("DECLINED");
+                session.setClosedBy("student_declined");
+                session.setClosedAt(LocalDateTime.now());
+                session.setDeclineReason("Dismissed check-in invitation");
                 try {
                     CrisisAlertService alertSvc = crisisAlertServiceProvider.getIfAvailable();
                     if (alertSvc != null) {
                         alertSvc.updateAlertOutreachStatus(sessionId, "DECLINED",
-                                "Student dismissed/deleted the check-in invitation.");
+                                "Student dismissed the check-in invitation (prefers to vent only).");
                     }
                 } catch (Exception e) {
                     log.warn("Could not update linked alert on session deletion: {}", e.getMessage());
+                }
+            } else if ("DECLINED".equalsIgnoreCase(session.getStatus())) {
+                try {
+                    CrisisAlertService alertSvc = crisisAlertServiceProvider.getIfAvailable();
+                    if (alertSvc != null) {
+                        alertSvc.updateAlertOutreachStatus(sessionId, "DECLINED", null);
+                    }
+                } catch (Exception e) {
+                    log.warn("Could not sync declined alert on session deletion: {}", e.getMessage());
                 }
             } else if ("ACTIVE".equalsIgnoreCase(session.getStatus())) {
                 // When an active session is deleted by the student, the session is formally
@@ -527,7 +638,7 @@ public class AnonymousChatService {
         return sessionRepository.findByStudentPseudonymAndDeletedByStudentFalseOrderByCreatedAtDesc(pseudonym).stream()
                 .map(s -> {
                     long unread = 0;
-                    if ("ACTIVE".equals(s.getStatus()) || "WAITING".equals(s.getStatus())) {
+                    if ("ACTIVE".equals(s.getStatus()) || "WAITING".equals(s.getStatus()) || "CARE_PACKAGE".equals(s.getStatus())) {
                         unread = messageRepository.countBySessionIdAndSenderTypeNotAndReadFalse(
                                 s.getSessionId(), "student");
                     }
@@ -547,7 +658,7 @@ public class AnonymousChatService {
         return sessionRepository.findByStudentUserIdAndDeletedByStudentFalseOrderByCreatedAtDesc(userId).stream()
                 .map(s -> {
                     long unread = 0;
-                    if ("ACTIVE".equals(s.getStatus()) || "WAITING".equals(s.getStatus())) {
+                    if ("ACTIVE".equals(s.getStatus()) || "WAITING".equals(s.getStatus()) || "CARE_PACKAGE".equals(s.getStatus())) {
                         unread = messageRepository.countBySessionIdAndSenderTypeNotAndReadFalse(
                                 s.getSessionId(), "student");
                     }
@@ -920,6 +1031,13 @@ public class AnonymousChatService {
                 .messageCount(s.getMessageCount())
                 .unreadCount(unreadCount)
                 .closedBy(s.getClosedBy())
+                .declineReason(s.getDeclineReason())
+                .carePackageExerciseCode(s.getCarePackageExerciseCode())
+                .carePackageExerciseTitle(s.getCarePackageExerciseTitle())
+                .carePackageNote(s.getCarePackageNote())
+                .carePackageWalkInInfo(s.getCarePackageWalkInInfo())
+                .carePackageSentAt(s.getCarePackageSentAt())
+                .carePackageSentBy(s.getCarePackageSentBy())
                 .studentOnline(isStudentOnline)
                 .professionalOnline(isProfessionalOnline)
                 .createdAt(s.getCreatedAt())

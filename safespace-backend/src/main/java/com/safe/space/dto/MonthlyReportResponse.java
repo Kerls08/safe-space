@@ -21,9 +21,16 @@ public class MonthlyReportResponse {
     // ── 1. Institutional Metadata ──
     private int year;
     private int month;
-    private String monthName; // e.g. "September 2026"
-    private String startDate; // e.g. "2026-09-01"
-    private String endDate;   // e.g. "2026-09-30"
+    private String monthName; // e.g. "November 2026" or custom range label
+    private String startDate; // e.g. "2026-11-01"
+    private String endDate;   // e.g. "2026-11-30"
+    private boolean customRange;
+    private long totalDays;
+    private String reportTitle;
+    private String periodLabel;
+    private String referenceCode;
+    private boolean smallCohortMasked;
+    private String privacyAdvisory;
     private String institution; // "University of Science and Technology of Southern Philippines"
     private String campus; // "Balubal Campus, Cagayan de Oro City"
     private String departmentUnit; // "Guidance & Counseling Center / Psychometrician Unit"

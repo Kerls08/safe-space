@@ -41,6 +41,18 @@ public class CalmDownPrescription {
     /** Brief explanation of why this kit was chosen. */
     private String rationale;
 
+    /** Dynamic exercise identifier from calm_down_exercises. */
+    private String exerciseCode;
+
+    /** Student-facing title of the prescribed dynamic exercise. */
+    private String exerciseTitle;
+
+    /** Modality of the prescribed exercise (BREATHING, GROUNDING, MUSCLE, JOURNAL, AFFIRMATION). */
+    private String modality;
+
+    /** Full dynamic exercise payload for launching interactive modal directly. */
+    private CalmDownExerciseDTO exercise;
+
     // ── Kit-specific content (only one will be populated) ──
 
     /** For "quote" kit: positive quote and reflective prompt. */

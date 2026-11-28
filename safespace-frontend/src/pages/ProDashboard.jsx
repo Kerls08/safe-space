@@ -369,7 +369,7 @@ function EmotionStudentsModal({ emotionData, totalPosts, onClose }) {
               <span className="modal-emotion-dot" style={{ backgroundColor: color }}></span>
             </div>
             <div>
-              <h3>{emotionData.emotion} — Student Telemetry</h3>
+              <h3>{emotionData.emotion}: Student Telemetry</h3>
               <p className="modal-subtitle">Campus Emotional Sentiment Breakdown</p>
             </div>
           </div>
@@ -1177,18 +1177,42 @@ function formatDateTime(iso) {
   }
 }
 
+function toLocalIsoDate(d) {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function getSemesterStartIso(refDate = new Date()) {
+  const y = refDate.getFullYear();
+  const m = refDate.getMonth() + 1; // 1..12
+  if (m >= 8) return `${y}-08-01`; // 1st Semester
+  if (m <= 5) return `${y}-01-15`; // 2nd Semester
+  return `${y}-06-01`; // Midyear Term
+}
+
 export default function ProDashboard() {
   const { updateBadge } = useAuth();
   const [overview, setOverview] = useState(null);
   const [alertsData, setAlertsData] = useState({ totalAlerts: 0, alerts: [] });
   const [trendsData, setTrendsData] = useState({ dailySnapshots: [], emotionTrend: [] });
+  const [trendDays, setTrendDays] = useState(7);
   const [lastUpdated, setLastUpdated] = useState('just now');
   const [isSpinning, setIsSpinning] = useState(false);
 
-  // Monthly report state
+  // Situationer report state (Monthly + Custom Date Range)
+  const todayIso = useMemo(() => toLocalIsoDate(new Date()), []);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportFilterMode, setReportFilterMode] = useState('MONTH'); // 'MONTH' | 'LAST_7' | 'LAST_30' | 'SEMESTER' | 'CUSTOM'
   const [selectedMonth, setSelectedMonth] = useState('');
   const [monthOptions, setMonthOptions] = useState([]);
+  const [rangeStart, setRangeStart] = useState(() => {
+    const d = new Date();
+    d.setDate(1);
+    return toLocalIsoDate(d);
+  });
+  const [rangeEnd, setRangeEnd] = useState(() => toLocalIsoDate(new Date()));
   const [reportLoading, setReportLoading] = useState(false);
   const [reportError, setReportError] = useState('');
   const [reportData, setReportData] = useState(null);
@@ -1196,13 +1220,14 @@ export default function ProDashboard() {
   const isMountedRef = useRef(true);
 
   // Load dashboard data
-  const loadDashboard = useCallback(async () => {
+  const loadDashboard = useCallback(async (daysOverride) => {
+    const activeDays = daysOverride || trendDays;
     setIsSpinning(true);
     try {
       const [ov, al, tr] = await Promise.all([
         dashboardApi.getOverview(),
         dashboardApi.getAlerts(),
-        dashboardApi.getTrends(7)
+        dashboardApi.getTrends(activeDays)
       ]);
       if (!isMountedRef.current) return;
       setOverview(ov);
@@ -1220,7 +1245,7 @@ export default function ProDashboard() {
         setIsSpinning(false);
       }
     }
-  }, [updateBadge]);
+  }, [updateBadge, trendDays]);
 
   // Clear pro-dashboard badge on mount & record last seen timestamp
   useEffect(() => {
@@ -1273,7 +1298,11 @@ export default function ProDashboard() {
   const openMonthlyReportModal = () => {
     setReportModalOpen(true);
     document.body.style.overflow = 'hidden';
-    fetchReport();
+    if (reportFilterMode === 'MONTH') {
+      fetchReportByMonth(selectedMonth);
+    } else {
+      fetchReportByRange(rangeStart, rangeEnd);
+    }
   };
 
   const closeMonthlyReportModal = () => {
@@ -1281,7 +1310,7 @@ export default function ProDashboard() {
     document.body.style.overflow = '';
   };
 
-  const fetchReport = async (monthVal) => {
+  const fetchReportByMonth = async (monthVal) => {
     const targetMonth = monthVal || selectedMonth;
     if (!targetMonth) return;
     const [year, month] = targetMonth.split('-');
@@ -1291,20 +1320,98 @@ export default function ProDashboard() {
     setReportData(null);
 
     try {
-      const data = await dashboardApi.getMonthlyReport(year, month);
+      const data = await dashboardApi.getMonthlyReport({ year, month });
       setReportData(data);
     } catch (err) {
-      console.error('Failed to generate monthly report:', err);
-      setReportError('Unable to compile monthly report: ' + (err.message || 'Network error'));
+      console.error('Failed to generate situationer report:', err);
+      setReportError('Unable to compile situationer report: ' + (err.message || 'Network error'));
     } finally {
       setReportLoading(false);
     }
   };
 
+  const fetchReportByRange = async (startIso, endIso) => {
+    if (!startIso || !endIso) {
+      setReportError('Select both a start date and an end date.');
+      return;
+    }
+    if (startIso > endIso) {
+      setReportError('Start date cannot be after end date.');
+      return;
+    }
+    const startMs = new Date(`${startIso}T00:00:00`).getTime();
+    const endMs = new Date(`${endIso}T00:00:00`).getTime();
+    const spanDays = Math.round((endMs - startMs) / 86400000) + 1;
+    if (spanDays > 366) {
+      setReportError('Reporting window cannot exceed 366 days. Choose a range of one year or less.');
+      return;
+    }
+
+    setReportLoading(true);
+    setReportError('');
+    setReportData(null);
+
+    try {
+      const data = await dashboardApi.getMonthlyReport({ startDate: startIso, endDate: endIso });
+      setReportData(data);
+    } catch (err) {
+      console.error('Failed to generate custom-range situationer:', err);
+      setReportError('Unable to compile situationer report: ' + (err.message || 'Network error'));
+    } finally {
+      setReportLoading(false);
+    }
+  };
+
+  const handleSelectReportPreset = (mode) => {
+    setReportFilterMode(mode);
+    const now = new Date();
+    const endIso = toLocalIsoDate(now);
+
+    if (mode === 'MONTH') {
+      fetchReportByMonth(selectedMonth);
+      return;
+    }
+    if (mode === 'LAST_7') {
+      const start = new Date(now);
+      start.setDate(now.getDate() - 6);
+      const sIso = toLocalIsoDate(start);
+      setRangeStart(sIso);
+      setRangeEnd(endIso);
+      fetchReportByRange(sIso, endIso);
+      return;
+    }
+    if (mode === 'LAST_30') {
+      const start = new Date(now);
+      start.setDate(now.getDate() - 29);
+      const sIso = toLocalIsoDate(start);
+      setRangeStart(sIso);
+      setRangeEnd(endIso);
+      fetchReportByRange(sIso, endIso);
+      return;
+    }
+    if (mode === 'SEMESTER') {
+      const sIso = getSemesterStartIso(now);
+      setRangeStart(sIso);
+      setRangeEnd(endIso);
+      fetchReportByRange(sIso, endIso);
+      return;
+    }
+    // CUSTOM mode keeps current rangeStart/rangeEnd ready for user adjustment
+  };
+
   const handleMonthChange = (e) => {
     const val = e.target.value;
     setSelectedMonth(val);
-    fetchReport(val);
+    setReportFilterMode('MONTH');
+    fetchReportByMonth(val);
+  };
+
+  const handleRetryReport = () => {
+    if (reportFilterMode === 'MONTH') {
+      fetchReportByMonth(selectedMonth);
+    } else {
+      fetchReportByRange(rangeStart, rangeEnd);
+    }
   };
 
   const handlePrint = () => {
@@ -1394,12 +1501,12 @@ export default function ProDashboard() {
               id="monthlyReportBtn"
               onClick={openMonthlyReportModal}
             >
-              <i className="fas fa-file-invoice"></i> Monthly Report
+              <i className="fas fa-file-invoice"></i> Situationer Report
             </button>
             <button
               className={`refresh-btn ${isSpinning ? 'spinning' : ''}`}
               id="refreshBtn"
-              onClick={loadDashboard}
+              onClick={() => loadDashboard()}
             >
               <i className="fas fa-rotate-right"></i> Refresh
             </button>
@@ -1512,12 +1619,27 @@ export default function ProDashboard() {
 
         {/*  TIER 2: PRIMARY VISUAL ANALYTICS (Balanced 50/50 Grid)  */}
         <div className="dash-charts-grid">
-          {/* Chart 1: 7-Day Continuous Line/Area Chart */}
+          {/* Chart 1: Longitudinal Line/Area Chart with Flexible Window */}
           <div className="dash-card chart-card">
             <div className="dash-card-header">
               <div>
-                <h3>7-Day Emotional Intensity & Volume</h3>
+                <h3>{trendDays}-Day Emotional Intensity &amp; Volume</h3>
                 <p className="card-subtitle">Continuous affective arousal curve with Clinical Alert Threshold at 8.0 / 10</p>
+              </div>
+              <div className="dash-trend-range-tabs" role="tablist" aria-label="Trend window">
+                {[7, 14, 30].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`dash-trend-range-btn ${trendDays === d ? 'active' : ''}`}
+                    onClick={() => {
+                      setTrendDays(d);
+                      loadDashboard(d);
+                    }}
+                  >
+                    {d}D
+                  </button>
+                ))}
               </div>
             </div>
             <SvgLineTrendChart snapshots={trendsData.dailySnapshots} />
@@ -1578,40 +1700,111 @@ export default function ProDashboard() {
         <div className="report-modal-container">
           {/* Modal Header (Screen Only) */}
           <div className="report-modal-header no-print">
-            <div className="report-modal-title">
-              <i className="fas fa-file-invoice"></i>
-              <div>
-                <h2>Monthly Student Situationer</h2>
-                <p>USTP Balubal Campus, Mental Health & Psychological Services Unit</p>
+            <div className="report-modal-top-bar">
+              <div className="report-modal-title">
+                <i className="fas fa-file-invoice"></i>
+                <div>
+                  <h2>Student Mental Health Situationer</h2>
+                  <p>USTP Balubal Campus, Guidance and Counseling Center</p>
+                </div>
+              </div>
+              <div className="report-modal-actions">
+                <button
+                  type="button"
+                  className="report-action-btn print"
+                  disabled={!reportData || reportLoading}
+                  onClick={handlePrint}
+                >
+                  <i className="fas fa-print"></i> Print / Save PDF
+                </button>
+                <button
+                  type="button"
+                  className="report-action-btn close"
+                  onClick={closeMonthlyReportModal}
+                  title="Close Report"
+                  aria-label="Close Report"
+                >
+                  <i className="fas fa-times"></i>
+                </button>
               </div>
             </div>
-            <div className="report-modal-controls">
-              <div className="month-selector-group">
-                <label htmlFor="reportMonthSelect">
-                  <i className="fas fa-calendar-alt"></i> Month:
-                </label>
-                <select
-                  id="reportMonthSelect"
-                  value={selectedMonth}
-                  onChange={handleMonthChange}
-                >
-                  {monthOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+
+            {/* Flexible Reporting Window Filter Bar */}
+            <div className="report-filter-bar">
+              <div className="report-preset-tabs" role="tablist" aria-label="Reporting window presets">
+                {[
+                  { id: 'MONTH', label: 'By Month' },
+                  { id: 'LAST_7', label: 'Last 7 Days' },
+                  { id: 'LAST_30', label: 'Last 30 Days' },
+                  { id: 'SEMESTER', label: 'Current Semester' },
+                  { id: 'CUSTOM', label: 'Custom Date Range' }
+                ].map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={reportFilterMode === preset.id}
+                    className={`report-preset-tab ${reportFilterMode === preset.id ? 'active' : ''}`}
+                    onClick={() => handleSelectReportPreset(preset.id)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
               </div>
-              <button className="report-action-btn print" onClick={handlePrint}>
-                <i className="fas fa-print"></i> Print / Save as PDF
-              </button>
-              <button
-                className="report-action-btn close"
-                onClick={closeMonthlyReportModal}
-                title="Close Report"
-              >
-                <i className="fas fa-times"></i>
-              </button>
+
+              <div className="report-filter-inputs">
+                {reportFilterMode === 'MONTH' ? (
+                  <div className="month-selector-group">
+                    <label htmlFor="reportMonthSelect">Month</label>
+                    <select
+                      id="reportMonthSelect"
+                      value={selectedMonth}
+                      onChange={handleMonthChange}
+                    >
+                      {monthOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="report-date-range-group">
+                    <label className="report-date-field">
+                      <span>From</span>
+                      <input
+                        type="date"
+                        value={rangeStart}
+                        max={rangeEnd || todayIso}
+                        onChange={(e) => {
+                          setReportFilterMode('CUSTOM');
+                          setRangeStart(e.target.value);
+                        }}
+                      />
+                    </label>
+                    <label className="report-date-field">
+                      <span>To</span>
+                      <input
+                        type="date"
+                        value={rangeEnd}
+                        min={rangeStart || undefined}
+                        max={todayIso}
+                        onChange={(e) => {
+                          setReportFilterMode('CUSTOM');
+                          setRangeEnd(e.target.value);
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="report-apply-range-btn"
+                      onClick={() => fetchReportByRange(rangeStart, rangeEnd)}
+                    >
+                      Apply Range
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1620,7 +1813,7 @@ export default function ProDashboard() {
             {reportLoading && (
               <div id="reportLoadingState" className="report-loading no-print">
                 <i className="fas fa-circle-notch fa-spin"></i>
-                <p>Compiling Monthly Situationer for USTP Balubal...</p>
+                <p>Compiling Situationer Report for USTP Balubal...</p>
               </div>
             )}
 
@@ -1628,7 +1821,7 @@ export default function ProDashboard() {
               <div id="reportErrorState" className="report-error no-print">
                 <i className="fas fa-circle-exclamation"></i>
                 <p id="reportErrorMsg">{reportError}</p>
-                <button className="refresh-btn" onClick={() => fetchReport()}>
+                <button className="refresh-btn" onClick={handleRetryReport}>
                   <i className="fas fa-redo"></i> Retry
                 </button>
               </div>
@@ -1647,22 +1840,22 @@ export default function ProDashboard() {
                       <div className="rep-inst-titles">
                         <h3>University of Science and Technology of Southern Philippines</h3>
                         <h4>USTP Balubal Campus, Cagayan de Oro City</h4>
-                        <p>Office of Student Affairs & Services • Mental Health & Psychological Services Unit • SafeSpace System</p>
+                        <p>Office of Student Affairs &amp; Services • Mental Health &amp; Psychological Services Unit • SafeSpace System</p>
                       </div>
                     </div>
                     <div className="rep-doc-meta-badge">
                       <span className="rep-confidential-pill">STRICTLY CONFIDENTIAL</span>
                       <div className="rep-ref-no">
-                        REF: USTP-BAL-{reportData.year}-{String(reportData.month).padStart(2, '0')}
+                        REF: {reportData.referenceCode || `USTP-BAL-${reportData.year}-${String(reportData.month).padStart(2, '0')}`}
                       </div>
                     </div>
                   </div>
 
                   <div className="rep-title-banner">
-                    <h1>MONTHLY STUDENT MENTAL HEALTH & EMOTIONAL SITUATIONER</h1>
+                    <h1>{reportData.reportTitle || 'MONTHLY STUDENT MENTAL HEALTH & EMOTIONAL SITUATIONER'}</h1>
                     <div className="rep-title-meta-grid">
                       <div>
-                        <strong>Reporting Window:</strong> {reportData.startDate} to {reportData.endDate} ({reportData.monthName})
+                        <strong>Reporting Window:</strong> {reportData.startDate} to {reportData.endDate} ({reportData.periodLabel || reportData.monthName})
                       </div>
                       <div>
                         <strong>Target Population:</strong> USTP Balubal Campus Students (Aggregated)
@@ -1753,19 +1946,19 @@ export default function ProDashboard() {
                     <i className="fas fa-heart-pulse"></i> II. Campus Emotional Baseline & Energy Stratification
                   </div>
 
-                  <div style={{ background: '#F4F7F7', border: '1px solid #E1E8EB', borderRadius: '0.5rem', padding: '0.85rem 1rem', marginBottom: '1rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.4rem' }}>
+                  <div className="rep-stratification-strip">
+                    <div className="rep-stratification-labels">
                       <span style={{ color: '#166534' }}>
-                        <i className="fas fa-circle" style={{ fontSize: '0.6rem' }}></i> Low Tension (1–3): {reportData.energyLow} ({reportData.energyLowPct}%)
+                        Low Tension (1–3): {reportData.energyLow} ({reportData.energyLowPct}%)
                       </span>
                       <span style={{ color: '#92400E' }}>
-                        <i className="fas fa-circle" style={{ fontSize: '0.6rem' }}></i> Moderate (4–7): {reportData.energyModerate} ({reportData.energyModeratePct}%)
+                        Moderate (4–7): {reportData.energyModerate} ({reportData.energyModeratePct}%)
                       </span>
                       <span style={{ color: '#991B1B' }}>
-                        <i className="fas fa-circle" style={{ fontSize: '0.6rem' }}></i> High Tension (8–10): {reportData.energyHigh} ({reportData.energyHighPct}%)
+                        High Tension (8–10): {reportData.energyHigh} ({reportData.energyHighPct}%)
                       </span>
                     </div>
-                    <div style={{ display: 'flex', height: '12px', borderRadius: '4px', overflow: 'hidden', background: '#E2E8F0' }}>
+                    <div style={{ display: 'flex', height: '10px', borderRadius: '2px', overflow: 'hidden', background: '#E2E8F0' }}>
                       <div style={{ width: `${reportData.energyLowPct}%`, background: '#10B981' }} title={`Low Tension: ${reportData.energyLowPct}%`}></div>
                       <div style={{ width: `${reportData.energyModeratePct}%`, background: '#F59E0B' }} title={`Moderate Tension: ${reportData.energyModeratePct}%`}></div>
                       <div style={{ width: `${reportData.energyHighPct}%`, background: '#EF4444' }} title={`High Tension: ${reportData.energyHighPct}%`}></div>
@@ -1825,8 +2018,14 @@ export default function ProDashboard() {
                 {/* Section III: Departmental Affective & Academic Cohort Breakdown */}
                 <section className="rep-section">
                   <div className="rep-section-header">
-                    <i className="fas fa-graduation-cap"></i> III. Departmental Affective & Energy Climate Matrix
+                    <i className="fas fa-graduation-cap"></i> III. Departmental Affective &amp; Energy Climate Matrix
                   </div>
+
+                  {reportData.privacyAdvisory && (
+                    <div className="rep-privacy-advisory">
+                      {reportData.privacyAdvisory}
+                    </div>
+                  )}
 
                   {reportData.departmentBreakdown && reportData.departmentBreakdown.length > 0 ? (
                     reportData.departmentBreakdown.map((dept, dIdx) => {
@@ -1914,7 +2113,7 @@ export default function ProDashboard() {
                       );
                     })
                   ) : (
-                    <div style={{ textAlign: 'center', color: '#728590', padding: '1rem', background: '#F8FAFB', borderRadius: '0.5rem' }}>
+                    <div style={{ textAlign: 'center', color: '#728590', padding: '0.85rem 0', borderBottom: '1px solid #E2E8F0' }}>
                       No departmental activity logged for this reporting period.
                     </div>
                   )}
@@ -2068,9 +2267,9 @@ export default function ProDashboard() {
                           <tr>
                             <td
                               colSpan="8"
-                              style={{ textAlign: 'center', color: '#166534', background: '#F0FDF4', padding: '1rem', fontWeight: 600 }}
+                              style={{ textAlign: 'center', color: '#166534', background: 'transparent', padding: '1rem', fontWeight: 600 }}
                             >
-                              <i className="fas fa-shield-check"></i> Zero crisis triggers or high-tension flags recorded during this reporting window.
+                              Zero crisis triggers or high-tension flags recorded during this reporting window.
                             </td>
                           </tr>
                         )}
@@ -2136,17 +2335,17 @@ export default function ProDashboard() {
                   </div>
                 </section>
 
-                {/* Section VI: Grounding Kit Modality Efficacy */}
+                {/* Section VI: Calm-Down Kit Modality Efficacy */}
                 <section className="rep-section">
                   <div className="rep-section-header">
-                    <i className="fas fa-spa"></i> VI. Adaptive Grounding Kit Modality Efficacy
+                    <i className="fas fa-spa"></i> VI. Adaptive Calm-Down Kit Modality Efficacy
                   </div>
                   <div className="rep-table-wrap">
                     <table className="rep-table">
                       <thead>
                         <tr>
-                          <th>Grounding Modality</th>
-                          <th style={{ textAlign: 'center' }}>Prescriptions</th>
+                          <th>Calm-Down Modality</th>
+                          <th style={{ textAlign: 'center' }}>Sessions</th>
                           <th style={{ textAlign: 'center' }}>Completions</th>
                           <th style={{ textAlign: 'center' }}>Adherence Rate</th>
                           <th>Efficacy Bar</th>
@@ -2155,13 +2354,18 @@ export default function ProDashboard() {
                       <tbody>
                         {reportData.kitModalities && reportData.kitModalities.length > 0 ? (
                           reportData.kitModalities.map((k, idx) => {
+                            const rawType = (k.kitType || '').toLowerCase();
                             const modName =
-                              k.kitType === 'breathing'
-                                ? '4-7-8 Breathing De-escalation'
-                                : k.kitType === 'grounding'
+                              rawType === 'breathing'
+                                ? 'Guided Breathing & Tension Regulation'
+                                : rawType === 'grounding'
                                 ? '5-4-3-2-1 Sensory Grounding'
-                                : k.kitType === 'quote'
-                                ? 'Affirmative Thought Reframing'
+                                : rawType === 'quote'
+                                ? 'Reflective & Affirmation Prompts'
+                                : rawType === 'muscle'
+                                ? 'Progressive Muscle Relaxation'
+                                : rawType === 'journal'
+                                ? 'Reflective Gratitude Journaling'
                                 : k.kitType;
                             return (
                               <tr key={k.kitType || idx}>

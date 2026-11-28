@@ -10,6 +10,7 @@ import java.time.LocalDateTime;
 @Getter
 @Setter
 @Builder
+@AllArgsConstructor
 public class ChatSessionResponse {
 
     private String sessionId;
@@ -25,6 +26,13 @@ public class ChatSessionResponse {
     private int messageCount;
     private long unreadCount;
     private String closedBy;
+    private String declineReason;
+    private String carePackageExerciseCode;
+    private String carePackageExerciseTitle;
+    private String carePackageNote;
+    private String carePackageWalkInInfo;
+    private LocalDateTime carePackageSentAt;
+    private String carePackageSentBy;
     private boolean studentOnline;
     private boolean professionalOnline;
     private LocalDateTime createdAt;

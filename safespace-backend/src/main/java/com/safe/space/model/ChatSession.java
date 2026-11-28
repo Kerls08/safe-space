@@ -54,9 +54,9 @@ public class ChatSession {
 
     /**
      * Session status:
-     *   WAITING  — student initiated, waiting for a professional
-     *   ACTIVE   — professional accepted, conversation in progress
-     *   CLOSED   — session ended by either party
+     * WAITING — student initiated, waiting for a professional
+     * ACTIVE — professional accepted, conversation in progress
+     * CLOSED — session ended by either party
      */
     @Column(nullable = false, length = 20)
     private String status;
@@ -82,8 +82,34 @@ public class ChatSession {
     private int messageCount;
 
     /** Who closed the session: "student", "professional", or "system". */
-    @Column(length = 20)
+    @Column(length = 30)
     private String closedBy;
+
+    /** Optional boundary reason selected by student when declining outreach. */
+    @Column(length = 200)
+    private String declineReason;
+
+    /** Recommended Calm-Down Kit exercise code for asynchronous care packages. */
+    @Column(length = 80)
+    private String carePackageExerciseCode;
+
+    /** Recommended Calm-Down Kit exercise title for asynchronous care packages. */
+    @Column(length = 150)
+    private String carePackageExerciseTitle;
+
+    /** One-way counselor reassurance note requiring zero synchronous reply. */
+    @Column(length = 1500)
+    private String carePackageNote;
+
+    /** Optional campus walk-in schedule or offline consultation instructions. */
+    @Column(length = 600)
+    private String carePackageWalkInInfo;
+
+    @Column
+    private LocalDateTime carePackageSentAt;
+
+    @Column(length = 100)
+    private String carePackageSentBy;
 
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -106,7 +132,9 @@ public class ChatSession {
 
     @PrePersist
     protected void onCreate() {
-        if (createdAt == null) createdAt = LocalDateTime.now();
-        if (status == null) status = "WAITING";
+        if (createdAt == null)
+            createdAt = LocalDateTime.now();
+        if (status == null)
+            status = "WAITING";
     }
 }

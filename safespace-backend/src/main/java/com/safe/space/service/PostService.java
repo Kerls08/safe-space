@@ -169,7 +169,7 @@ public class PostService {
             try {
                 calmDownKit = calmDownKitService.prescribe(
                         request.getEnergyScore(), request.getEmotionTag(),
-                        postId, request.getContent());
+                        postId, request.getContent(), username);
                 log.info("Calm-Down Kit prescribed for crisis post: postId={}, kitType={}",
                         postId, calmDownKit.getKitType());
             } catch (Exception e) {
@@ -255,7 +255,17 @@ public class PostService {
             log.error("Resource Linker failed for post {}: {}", postId, e.getMessage());
         }
 
-        return toCreationResponse(saved, contextualResources, null);
+        // ── Adaptive Calm-Down Kit Prescription ──
+        CalmDownPrescription calmDownKit = null;
+        try {
+            calmDownKit = calmDownKitService.prescribe(
+                    request.getEnergyScore(), request.getEmotionTag(),
+                    postId, request.getContent(), username);
+        } catch (Exception e) {
+            log.error("Calm-Down Kit prescription failed for clean post {}: {}", postId, e.getMessage());
+        }
+
+        return toCreationResponse(saved, contextualResources, calmDownKit);
     }
 
     /**

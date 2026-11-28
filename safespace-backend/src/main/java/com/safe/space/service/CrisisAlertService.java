@@ -196,26 +196,41 @@ public class CrisisAlertService {
                     }
                 }
                 if (targetSess != null) {
-                    if (targetSess.isDeletedByStudent() || "CLOSED".equals(targetSess.getStatus())) {
-                        if (!"CONCLUDED".equals(a.getOutreachStatus())) {
-                            a.setOutreachStatus("CONCLUDED");
+                    String tStatus = targetSess.getStatus();
+                    if ("CARE_PACKAGE".equals(tStatus) || "ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus())) {
+                        if (!"ALT_CARE_SENT".equals(a.getOutreachStatus())) {
+                            a.setOutreachStatus("ALT_CARE_SENT");
                             changed = true;
                         }
-                    } else if ("ACTIVE".equals(targetSess.getStatus())) {
-                        if (!"ACTIVE".equals(a.getOutreachStatus())) {
-                            a.setOutreachStatus("ACTIVE");
-                            changed = true;
-                        }
-                    } else if ("DECLINED".equals(targetSess.getStatus())) {
+                    } else if ("DECLINED".equals(tStatus)) {
                         if (!"DECLINED".equals(a.getOutreachStatus())) {
                             a.setOutreachStatus("DECLINED");
                             changed = true;
                         }
-                    } else if ("INVITED".equals(targetSess.getStatus())) {
+                    } else if (targetSess.isDeletedByStudent() || "CLOSED".equals(tStatus)) {
+                        if (!"CONCLUDED".equals(a.getOutreachStatus())) {
+                            a.setOutreachStatus("CONCLUDED");
+                            changed = true;
+                        }
+                    } else if ("ACTIVE".equals(tStatus)) {
+                        if (!"ACTIVE".equals(a.getOutreachStatus())) {
+                            a.setOutreachStatus("ACTIVE");
+                            changed = true;
+                        }
+                    } else if ("INVITED".equals(tStatus)) {
                         if (!"INVITED".equals(a.getOutreachStatus())) {
                             a.setOutreachStatus("INVITED");
                             changed = true;
                         }
+                    }
+                }
+
+                if (a.getPseudonym() != null && !a.getPseudonym().isBlank()) {
+                    int historicalDeclines = countDeclinedSessionsForStudent(a.getPseudonym());
+                    int existingCount = a.getDeclineCount() != null ? a.getDeclineCount() : 0;
+                    if (historicalDeclines > existingCount) {
+                        a.setDeclineCount(historicalDeclines);
+                        changed = true;
                     }
                 }
 
@@ -650,6 +665,19 @@ public class CrisisAlertService {
     }
 
     /**
+     * Get all unresolved alerts where consultation outreach was declined or routed to alternative care.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getDeclinedAlerts() {
+        return getInProgressAlerts().stream()
+                .filter(m -> {
+                    String outreach = String.valueOf(m.getOrDefault("outreachStatus", "NONE"));
+                    return "DECLINED".equalsIgnoreCase(outreach) || "ALT_CARE_SENT".equalsIgnoreCase(outreach);
+                })
+                .collect(Collectors.toList());
+    }
+
+    /**
      * Get all unresolved alerts (ACTIVE + ACKNOWLEDGED).
      */
     @Transactional(readOnly = true)
@@ -794,9 +822,35 @@ public class CrisisAlertService {
                 .filter(a -> a.getPseudonym() == null || a.getPseudonym().isBlank() || !inProgressPseudonyms.contains(a.getPseudonym()))
                 .map(a -> (a.getPseudonym() != null && !a.getPseudonym().isBlank()) ? a.getPseudonym() : a.getAlertId())
                 .distinct().count();
-        long inProgressCases = alertRepository.findInProgressAlertsPrioritized().stream()
-                .map(a -> (a.getPseudonym() != null && !a.getPseudonym().isBlank()) ? a.getPseudonym() : a.getAlertId())
-                .distinct().count();
+
+        List<Map<String, Object>> openAckMaps = getInProgressAlerts();
+        Set<String> declinedCaseKeys = new LinkedHashSet<>();
+        Set<String> repeatedDeclinedCaseKeys = new LinkedHashSet<>();
+        Set<String> activeCaseworkKeys = new LinkedHashSet<>();
+
+        for (Map<String, Object> m : openAckMaps) {
+            String p = (String) m.get("pseudonym");
+            String key = (p != null && !p.isBlank()) ? p : String.valueOf(m.get("alertId"));
+            String outreach = String.valueOf(m.getOrDefault("outreachStatus", "NONE"));
+            int dCount = m.get("declineCount") instanceof Number n ? n.intValue() : 0;
+            if ("DECLINED".equalsIgnoreCase(outreach) || "ALT_CARE_SENT".equalsIgnoreCase(outreach)) {
+                declinedCaseKeys.add(key);
+                if (dCount >= 2) {
+                    repeatedDeclinedCaseKeys.add(key);
+                }
+            } else {
+                activeCaseworkKeys.add(key);
+            }
+        }
+
+        // Ensure a student with any active/waiting/invited chat is counted in activeCaseworkKeys rather than declined
+        declinedCaseKeys.removeAll(activeCaseworkKeys);
+        repeatedDeclinedCaseKeys.removeAll(activeCaseworkKeys);
+
+        long inProgressCases = activeCaseworkKeys.size();
+        long declinedCases = declinedCaseKeys.size();
+        long repeatedDeclinedCases = repeatedDeclinedCaseKeys.size();
+
         long resolvedCases = alertRepository.findByStatusInOrderByCreatedAtDesc(List.of("RESOLVED", "ESCALATED")).stream()
                 .map(a -> (a.getPseudonym() != null && !a.getPseudonym().isBlank()) ? a.getPseudonym() : a.getAlertId())
                 .distinct().count();
@@ -825,6 +879,8 @@ public class CrisisAlertService {
         stats.put("inProgress", acknowledged);
         stats.put("activeCases", activeCases);
         stats.put("inProgressCases", inProgressCases);
+        stats.put("declinedCases", declinedCases);
+        stats.put("repeatedDeclinedCases", repeatedDeclinedCases);
         stats.put("resolvedCases", resolvedCases);
         stats.put("resolved", resolved);
         stats.put("escalated", escalated);
@@ -984,27 +1040,50 @@ public class CrisisAlertService {
             }
         }
 
-        // Check if student declined outreach (prefers to vent only) unless force is requested
+        // Check if student declined outreach unless force is requested
         if (!force) {
+            int totalDeclines = computeEffectiveDeclineCount(alert);
             List<ChatSession> pastSessions = sessionRepository.findByStudentPseudonymOrderByCreatedAtDesc(alert.getPseudonym());
-            if (!pastSessions.isEmpty()) {
-                ChatSession latestSession = pastSessions.get(0);
-                if ("DECLINED".equals(latestSession.getStatus())) {
-                    return Map.of(
-                            "status", "recently_declined",
-                            "sessionId", latestSession.getSessionId(),
-                            "pseudonym", alert.getPseudonym(),
-                            "professionalName", professionalName,
-                            "declinedAt", latestSession.getCreatedAt() != null ? latestSession.getCreatedAt().toString() : "",
-                            "message", "Student " + alert.getPseudonym() + " declined outreach (prefers to vent only). Repeated invitations may feel intrusive. Re-inviting requires clinical confirmation.");
+            ChatSession latestDeclined = pastSessions.stream()
+                    .filter(s -> "DECLINED".equalsIgnoreCase(s.getStatus()))
+                    .findFirst()
+                    .orElse(null);
+
+            boolean isCurrentlyDeclinedState = (latestDeclined != null && !pastSessions.isEmpty()
+                    && ("DECLINED".equalsIgnoreCase(pastSessions.get(0).getStatus()) || "CARE_PACKAGE".equalsIgnoreCase(pastSessions.get(0).getStatus())))
+                    || "DECLINED".equalsIgnoreCase(alert.getOutreachStatus())
+                    || "ALT_CARE_SENT".equalsIgnoreCase(alert.getOutreachStatus())
+                    || totalDeclines > 0;
+
+            if (isCurrentlyDeclinedState) {
+                int safeCount = Math.max(1, totalDeclines);
+                String reason = alert.getLastDeclineReason();
+                if ((reason == null || reason.isBlank()) && latestDeclined != null) {
+                    reason = latestDeclined.getDeclineReason();
                 }
-            } else if ("DECLINED".equalsIgnoreCase(alert.getOutreachStatus())) {
-                return Map.of(
-                        "status", "recently_declined",
-                        "pseudonym", alert.getPseudonym(),
-                        "professionalName", professionalName,
-                        "declinedAt", alert.getCreatedAt() != null ? alert.getCreatedAt().toString() : "",
-                        "message", "Student " + alert.getPseudonym() + " declined outreach (prefers to vent only). Repeated invitations may feel intrusive. Re-inviting requires clinical confirmation.");
+                if (reason == null || reason.isBlank()) {
+                    reason = "Prefers to vent only";
+                }
+                String declinedTime = alert.getLastDeclinedAt() != null
+                        ? alert.getLastDeclinedAt().toString()
+                        : (latestDeclined != null && latestDeclined.getClosedAt() != null
+                                ? latestDeclined.getClosedAt().toString()
+                                : (latestDeclined != null && latestDeclined.getCreatedAt() != null ? latestDeclined.getCreatedAt().toString() : ""));
+
+                Map<String, Object> guardResp = new LinkedHashMap<>();
+                guardResp.put("status", "recently_declined");
+                guardResp.put("sessionId", latestDeclined != null ? latestDeclined.getSessionId() : "");
+                guardResp.put("pseudonym", alert.getPseudonym());
+                guardResp.put("professionalName", professionalName);
+                guardResp.put("declineCount", safeCount);
+                guardResp.put("repeatedDecline", safeCount >= 2);
+                guardResp.put("declineReason", reason);
+                guardResp.put("declinedAt", declinedTime);
+                guardResp.put("severity", alert.getSeverity());
+                guardResp.put("message", safeCount >= 2
+                        ? "Student " + alert.getPseudonym() + " has declined outreach " + safeCount + " times (" + reason + "). Consider dispatching an Asynchronous Care Package or reassigning a colleague instead of repeating live chat requests."
+                        : "Student " + alert.getPseudonym() + " declined outreach (" + reason + "). Repeated live invitations may feel intrusive.");
+                return guardResp;
             }
         }
 
@@ -1082,17 +1161,339 @@ public class CrisisAlertService {
                     }
                 }
             }
+
+            boolean isFreshDeclineEvent = "DECLINED".equalsIgnoreCase(outreachStatus)
+                    && notes != null && !notes.isBlank();
+            int updatedDeclineCount = 0;
+            String extractedReason = null;
+            LocalDateTime now = LocalDateTime.now();
+
+            if (isFreshDeclineEvent) {
+                int sessionDeclines = (pseudonym != null && !pseudonym.isBlank())
+                        ? countDeclinedSessionsForStudent(pseudonym)
+                        : 1;
+                int currentMax = alerts.stream()
+                        .mapToInt(a -> a.getDeclineCount() != null ? a.getDeclineCount() : 0)
+                        .max()
+                        .orElse(0);
+                updatedDeclineCount = Math.max(sessionDeclines, currentMax + 1);
+
+                extractedReason = sessionRepository.findBySessionId(sessionId)
+                        .map(ChatSession::getDeclineReason)
+                        .orElse(null);
+                if (extractedReason == null || extractedReason.isBlank()) {
+                    int openIdx = notes.lastIndexOf('(');
+                    int closeIdx = notes.lastIndexOf(')');
+                    if (openIdx >= 0 && closeIdx > openIdx + 1) {
+                        extractedReason = notes.substring(openIdx + 1, closeIdx).trim();
+                    } else {
+                        extractedReason = "Prefers to vent only";
+                    }
+                }
+            }
+
             for (CrisisAlert a : alerts) {
+                if (isFreshDeclineEvent && "ACTIVE".equals(a.getStatus())) {
+                    a.setStatus("ACKNOWLEDGED");
+                    if (a.getAcknowledgedAt() == null) {
+                        a.setAcknowledgedAt(now);
+                    }
+                }
                 a.setOutreachStatus(outreachStatus);
+                if (isFreshDeclineEvent) {
+                    a.setDeclineCount(updatedDeclineCount);
+                    a.setLastDeclinedAt(now);
+                    a.setLastDeclineReason(extractedReason);
+                }
                 if (notes != null && !notes.isBlank()) {
                     String existing = a.getResolutionNotes();
                     a.setResolutionNotes(appendDeduplicatedNote(existing, notes));
+                }
+                if (isFreshDeclineEvent && updatedDeclineCount >= 2) {
+                    String repeatNote = "Repeated consultation decline (#" + updatedDeclineCount + ") logged for student.";
+                    a.setResolutionNotes(appendDeduplicatedNote(a.getResolutionNotes(), repeatNote));
                 }
             }
             alertRepository.saveAll(alerts);
             log.info("Crisis alert outreachStatus updated to '{}' for {} alert(s) linked to sessionId={}",
                     outreachStatus, alerts.size(), sessionId);
         }
+    }
+
+    /**
+     * Record a student consultation decline, incrementing cumulative decline tracking across open case alerts.
+     */
+    @Transactional
+    public void recordStudentDecline(String sessionId, String notes, String declineReason) {
+        List<CrisisAlert> alerts = new ArrayList<>(alertRepository.findByChatSessionIdOrderByCreatedAtDesc(sessionId));
+        if (alerts.isEmpty()) {
+            alertRepository.findFirstByChatSessionIdOrderByCreatedAtDesc(sessionId).ifPresent(alerts::add);
+        }
+
+        String pseudonym = !alerts.isEmpty() ? alerts.get(0).getPseudonym() : null;
+        if (pseudonym == null || pseudonym.isBlank()) {
+            pseudonym = sessionRepository.findBySessionId(sessionId)
+                    .map(ChatSession::getStudentPseudonym)
+                    .orElse(null);
+        }
+
+        if (pseudonym != null && !pseudonym.isBlank()) {
+            List<CrisisAlert> studentAlerts = alertRepository.findByPseudonymAndStatusInOrderByCreatedAtDesc(
+                    pseudonym, List.of("ACKNOWLEDGED", "ACTIVE"));
+            for (CrisisAlert sa : studentAlerts) {
+                if (!alerts.contains(sa)) {
+                    alerts.add(sa);
+                }
+            }
+        }
+
+        if (alerts.isEmpty()) {
+            return;
+        }
+
+        int sessionDeclines = (pseudonym != null && !pseudonym.isBlank())
+                ? countDeclinedSessionsForStudent(pseudonym)
+                : 1;
+        int currentMax = alerts.stream()
+                .mapToInt(a -> a.getDeclineCount() != null ? a.getDeclineCount() : 0)
+                .max()
+                .orElse(0);
+        int updatedDeclineCount = Math.max(sessionDeclines, currentMax + 1);
+        LocalDateTime now = LocalDateTime.now();
+        String safeReason = (declineReason != null && !declineReason.isBlank())
+                ? declineReason.trim()
+                : "Prefers to vent only";
+
+        for (CrisisAlert a : alerts) {
+            if ("ACTIVE".equals(a.getStatus())) {
+                a.setStatus("ACKNOWLEDGED");
+                if (a.getAcknowledgedAt() == null) {
+                    a.setAcknowledgedAt(now);
+                }
+            }
+            a.setOutreachStatus("DECLINED");
+            a.setDeclineCount(updatedDeclineCount);
+            a.setLastDeclinedAt(now);
+            a.setLastDeclineReason(safeReason);
+            if (notes != null && !notes.isBlank()) {
+                a.setResolutionNotes(appendDeduplicatedNote(a.getResolutionNotes(), notes));
+            }
+            if (updatedDeclineCount >= 2) {
+                String repeatNote = "Repeated consultation decline (#" + updatedDeclineCount + ") logged for student.";
+                a.setResolutionNotes(appendDeduplicatedNote(a.getResolutionNotes(), repeatNote));
+            }
+        }
+
+        alertRepository.saveAll(alerts);
+        log.info("Recorded student outreach decline #{} for pseudonym='{}' (sessionId={}, reason='{}')",
+                updatedDeclineCount, pseudonym, sessionId, safeReason);
+    }
+
+    /**
+     * Execute an alternative support pathway for a student who declined synchronous consultation.
+     */
+    @Transactional
+    public Map<String, Object> applyAlternativeCare(String alertId, String actorUsername, Map<String, Object> payload) {
+        CrisisAlert alert = alertRepository.findByAlertId(alertId)
+                .orElseThrow(() -> new NoSuchElementException("Alert not found: " + alertId));
+
+        String actionType = String.valueOf(payload.getOrDefault("actionType", "CARE_PACKAGE")).trim().toUpperCase();
+        String pseudonym = alert.getPseudonym();
+        List<CrisisAlert> targetAlerts = new ArrayList<>();
+        if (pseudonym != null && !pseudonym.isBlank()) {
+            targetAlerts.addAll(alertRepository.findByPseudonymAndStatusInOrderByCreatedAtDesc(
+                    pseudonym, List.of("ACTIVE", "ACKNOWLEDGED")));
+        }
+        if (targetAlerts.isEmpty()) {
+            targetAlerts.add(alert);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        String actorFullName = userRepository.findByUsername(actorUsername)
+                .map(User::getFullName)
+                .orElse(String.valueOf(payload.getOrDefault("professionalName", actorUsername)));
+
+        if ("CARE_PACKAGE".equals(actionType)) {
+            if (pseudonym == null || pseudonym.isBlank()) {
+                throw new IllegalStateException("Cannot dispatch care package: alert has no student pseudonym.");
+            }
+            String studentUserId = resolveStudentUserIdForPseudonym(pseudonym);
+            String careNote = payload.get("careNote") != null ? String.valueOf(payload.get("careNote")).trim() : "";
+            String exerciseCode = payload.get("exerciseCode") != null ? String.valueOf(payload.get("exerciseCode")).trim() : "grounding-54321";
+            String exerciseTitle = payload.get("exerciseTitle") != null ? String.valueOf(payload.get("exerciseTitle")).trim() : "5-4-3-2-1 Sensory Grounding";
+            String walkInInfo = payload.get("walkInInfo") != null ? String.valueOf(payload.get("walkInInfo")).trim() : "";
+
+            ChatSessionResponse careSession = chatService.dispatchCarePackageSession(
+                    studentUserId,
+                    pseudonym,
+                    alert.getEmotionTag(),
+                    alert.getEnergyScore(),
+                    actorUsername,
+                    actorFullName,
+                    careNote,
+                    exerciseCode,
+                    exerciseTitle,
+                    walkInInfo
+            );
+
+            String auditSummary = "Asynchronous Care Package sent by " + actorFullName + " (Recommended tool: " + exerciseTitle + ").";
+            for (CrisisAlert a : targetAlerts) {
+                a.setStatus("ACKNOWLEDGED");
+                if (a.getAcknowledgedBy() == null || a.getAcknowledgedBy().isBlank()) {
+                    a.setAcknowledgedBy(actorUsername);
+                    a.setAcknowledgedAt(now);
+                }
+                a.setOutreachStatus("ALT_CARE_SENT");
+                a.setAlternativeAction("CARE_PACKAGE_SENT");
+                a.setAlternativeActionAt(now);
+                a.setAlternativeActionBy(actorUsername);
+                a.setAlternativeCareNote(careSession.getCarePackageNote());
+                a.setRecommendedExerciseCode(careSession.getCarePackageExerciseCode());
+                a.setRecommendedExerciseTitle(careSession.getCarePackageExerciseTitle());
+                a.setResolutionNotes(appendDeduplicatedNote(a.getResolutionNotes(), auditSummary));
+            }
+            alertRepository.saveAll(targetAlerts);
+
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("status", "care_package_sent");
+            resp.put("sessionId", careSession.getSessionId());
+            resp.put("pseudonym", pseudonym);
+            resp.put("exerciseCode", careSession.getCarePackageExerciseCode());
+            resp.put("exerciseTitle", careSession.getCarePackageExerciseTitle());
+            resp.put("message", "Asynchronous Care Package dispatched to " + pseudonym + ".");
+            return resp;
+        }
+
+        if ("REASSIGN_COUNSELOR".equals(actionType)) {
+            String targetUsername = payload.get("targetUsername") != null
+                    ? String.valueOf(payload.get("targetUsername")).trim()
+                    : "";
+            if (targetUsername.isBlank()) {
+                throw new IllegalStateException("Please select a Counseling Staff colleague for reassignment.");
+            }
+            User targetUser = userRepository.findByUsername(targetUsername)
+                    .orElseThrow(() -> new NoSuchElementException("Selected colleague not found: " + targetUsername));
+            String targetDisplayName = targetUser.getFullName() != null && !targetUser.getFullName().isBlank()
+                    ? targetUser.getFullName()
+                    : targetUsername;
+            String handoffNote = payload.get("handoffNote") != null ? String.valueOf(payload.get("handoffNote")).trim() : "";
+            boolean sendGentleInvite = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("sendGentleInvite", "false")));
+
+            String auditSummary = "Case reassigned from " + actorFullName + " to " + targetDisplayName + "."
+                    + (!handoffNote.isBlank() ? " Handoff note: " + handoffNote : "");
+
+            for (CrisisAlert a : targetAlerts) {
+                a.setStatus("ACKNOWLEDGED");
+                a.setAcknowledgedBy(targetUsername);
+                a.setAcknowledgedAt(now);
+                a.setAlternativeAction("REASSIGNED_COUNSELOR");
+                a.setAlternativeActionAt(now);
+                a.setAlternativeActionBy(actorUsername);
+                if (!handoffNote.isBlank()) {
+                    a.setAlternativeCareNote(handoffNote);
+                }
+                a.setResolutionNotes(appendDeduplicatedNote(a.getResolutionNotes(), auditSummary));
+            }
+            alertRepository.saveAll(targetAlerts);
+
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("status", "reassigned");
+            resp.put("pseudonym", pseudonym != null ? pseudonym : "");
+            resp.put("assignedTo", targetUsername);
+            resp.put("assignedToName", targetDisplayName);
+
+            if (sendGentleInvite && pseudonym != null && !pseudonym.isBlank()) {
+                Map<String, Object> inviteRes = initiateChatFromAlert(alert.getAlertId(), targetUsername, targetDisplayName, true);
+                resp.put("inviteStatus", inviteRes.get("status"));
+                resp.put("sessionId", inviteRes.get("sessionId"));
+                resp.put("message", "Case reassigned to " + targetDisplayName + " and check-in invitation sent.");
+            } else {
+                resp.put("message", "Case reassigned to " + targetDisplayName + ".");
+            }
+            return resp;
+        }
+
+        if ("PASSIVE_MONITORING".equals(actionType)) {
+            String watchNote = payload.get("notes") != null && !String.valueOf(payload.get("notes")).isBlank()
+                    ? String.valueOf(payload.get("notes")).trim()
+                    : "Placed under passive observational monitoring in respect of student autonomy; monitoring future Rant Board indicators.";
+
+            for (CrisisAlert a : targetAlerts) {
+                a.setStatus("ACKNOWLEDGED");
+                if (a.getAcknowledgedBy() == null || a.getAcknowledgedBy().isBlank()) {
+                    a.setAcknowledgedBy(actorUsername);
+                    a.setAcknowledgedAt(now);
+                }
+                if (!"ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus())) {
+                    a.setOutreachStatus("DECLINED");
+                }
+                a.setAlternativeAction("PASSIVE_MONITORING");
+                a.setAlternativeActionAt(now);
+                a.setAlternativeActionBy(actorUsername);
+                a.setAlternativeCareNote(watchNote);
+                a.setResolutionNotes(appendDeduplicatedNote(a.getResolutionNotes(), "Passive Safety Watch: " + watchNote));
+            }
+            alertRepository.saveAll(targetAlerts);
+
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("status", "passive_monitoring_set");
+            resp.put("pseudonym", pseudonym != null ? pseudonym : "");
+            resp.put("message", "Case placed under passive observational monitoring.");
+            return resp;
+        }
+
+        throw new IllegalStateException("Unsupported alternative care action: " + actionType);
+    }
+
+    private String resolveStudentUserIdForPseudonym(String pseudonym) {
+        if (pseudonym == null || pseudonym.isBlank()) return null;
+        try {
+            String fromPost = postRepository.findFirstByPseudonymOrderByCreatedAtDesc(pseudonym)
+                    .map(p -> p.getOwnerUsername())
+                    .orElse(null);
+            if (fromPost != null && !fromPost.isBlank()) {
+                return fromPost;
+            }
+            return sessionRepository.findByStudentPseudonymOrderByCreatedAtDesc(pseudonym).stream()
+                    .map(ChatSession::getStudentUserId)
+                    .filter(u -> u != null && !u.isBlank())
+                    .findFirst()
+                    .orElse(null);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private int countDeclinedSessionsForStudent(String pseudonym) {
+        if (pseudonym == null || pseudonym.isBlank()) return 0;
+        List<ChatSession> pSessions = sessionRepository.findByStudentPseudonymOrderByCreatedAtDesc(pseudonym);
+        Set<String> declinedSessionIds = new HashSet<>();
+        for (ChatSession s : pSessions) {
+            if ("DECLINED".equalsIgnoreCase(s.getStatus()) && s.getSessionId() != null) {
+                declinedSessionIds.add(s.getSessionId());
+            }
+        }
+        String studentUserId = resolveStudentUserIdForPseudonym(pseudonym);
+        if (studentUserId != null && !studentUserId.isBlank()) {
+            for (ChatSession s : sessionRepository.findByStudentUserIdOrderByCreatedAtDesc(studentUserId)) {
+                if ("DECLINED".equalsIgnoreCase(s.getStatus()) && s.getSessionId() != null) {
+                    declinedSessionIds.add(s.getSessionId());
+                }
+            }
+        }
+        return declinedSessionIds.size();
+    }
+
+    private int computeEffectiveDeclineCount(CrisisAlert a) {
+        int alertStored = a.getDeclineCount() != null ? a.getDeclineCount() : 0;
+        int fromSessions = (a.getPseudonym() != null && !a.getPseudonym().isBlank())
+                ? countDeclinedSessionsForStudent(a.getPseudonym())
+                : 0;
+        int count = Math.max(alertStored, fromSessions);
+        if (count == 0 && ("DECLINED".equalsIgnoreCase(a.getOutreachStatus()) || "ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus()))) {
+            count = 1;
+        }
+        return count;
     }
 
     // ── EMAIL NOTIFICATION TO PROFESSIONALS ──
@@ -1181,27 +1582,69 @@ public class CrisisAlertService {
         }
         if (sess != null) {
             String sessStatus = sess.getStatus();
-            if (sess.isDeletedByStudent() || "CLOSED".equals(sessStatus)) {
-                outreachStatus = "CONCLUDED";
-            } else if ("ACTIVE".equals(sessStatus)) {
+            if ("CARE_PACKAGE".equals(sessStatus)) {
+                outreachStatus = "ALT_CARE_SENT";
+            } else if ("DECLINED".equals(sessStatus)) {
+                outreachStatus = "ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus()) ? "ALT_CARE_SENT" : "DECLINED";
+            } else if ("ACTIVE".equals(sessStatus) && !sess.isDeletedByStudent()) {
                 if ("ACTIVE".equals(a.getStatus()) && (a.getAcknowledgedBy() == null || a.getAcknowledgedBy().isBlank())) {
                     outreachStatus = "NONE";
                 } else {
                     outreachStatus = "ACTIVE";
                 }
-            } else if ("WAITING".equals(sessStatus)) {
+            } else if ("WAITING".equals(sessStatus) && !sess.isDeletedByStudent()) {
                 outreachStatus = "WAITING";
-            } else if ("DECLINED".equals(sessStatus)) {
-                outreachStatus = "DECLINED";
-            } else if ("INVITED".equals(sessStatus)) {
+            } else if ("INVITED".equals(sessStatus) && !sess.isDeletedByStudent()) {
                 outreachStatus = "INVITED";
+            } else if (sess.isDeletedByStudent() || "CLOSED".equals(sessStatus)) {
+                if ("DECLINED".equalsIgnoreCase(a.getOutreachStatus()) || "ALT_CARE_SENT".equalsIgnoreCase(a.getOutreachStatus())) {
+                    outreachStatus = a.getOutreachStatus();
+                } else {
+                    outreachStatus = "CONCLUDED";
+                }
             }
         } else if ("CRISIS_CHAT".equalsIgnoreCase(a.getAlertType()) || "CHAT".equalsIgnoreCase(a.getReferenceType())) {
             if ("NONE".equals(outreachStatus)) {
                 outreachStatus = "WAITING";
             }
         }
+
+        int declineCount = computeEffectiveDeclineCount(a);
+        LocalDateTime lastDeclinedAt = a.getLastDeclinedAt();
+        String lastDeclineReason = a.getLastDeclineReason();
+        if ((lastDeclinedAt == null || lastDeclineReason == null || lastDeclineReason.isBlank())
+                && a.getPseudonym() != null && !a.getPseudonym().isBlank()) {
+            for (ChatSession ps : sessionRepository.findByStudentPseudonymOrderByCreatedAtDesc(a.getPseudonym())) {
+                if ("DECLINED".equalsIgnoreCase(ps.getStatus())) {
+                    if (lastDeclinedAt == null) {
+                        lastDeclinedAt = ps.getClosedAt() != null ? ps.getClosedAt() : ps.getCreatedAt();
+                    }
+                    if (lastDeclineReason == null || lastDeclineReason.isBlank()) {
+                        lastDeclineReason = ps.getDeclineReason();
+                    }
+                    break;
+                }
+            }
+        }
+
         map.put("outreachStatus", outreachStatus);
+        map.put("declineCount", declineCount);
+        map.put("repeatedDecline", declineCount >= 2);
+        map.put("lastDeclinedAt", lastDeclinedAt);
+        map.put("lastDeclineReason", lastDeclineReason);
+        map.put("alternativeAction", a.getAlternativeAction());
+        map.put("alternativeActionAt", a.getAlternativeActionAt());
+        map.put("alternativeActionBy", a.getAlternativeActionBy());
+        String altByName = a.getAlternativeActionBy();
+        if (altByName != null && !altByName.isBlank()) {
+            altByName = userRepository.findByUsername(altByName)
+                    .map(User::getFullName)
+                    .orElse(altByName);
+        }
+        map.put("alternativeActionByName", altByName);
+        map.put("alternativeCareNote", a.getAlternativeCareNote());
+        map.put("recommendedExerciseCode", a.getRecommendedExerciseCode());
+        map.put("recommendedExerciseTitle", a.getRecommendedExerciseTitle());
         map.put("chatSessionId", sess != null ? sess.getSessionId() : a.getChatSessionId());
         map.put("referenceId", a.getReferenceId());
         map.put("referenceType", a.getReferenceType());

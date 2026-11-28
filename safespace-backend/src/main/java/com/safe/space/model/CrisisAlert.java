@@ -13,12 +13,12 @@ import java.time.LocalDateTime;
  * audit trails, acknowledgment tracking, and pattern analysis.
  *
  * Alert sources:
- *   - CRISIS_POST        → Flagged rant board post with crisis keywords
- *   - HIGH_ENERGY_POST   → Post with energy score >= 8 (not flagged)
- *   - CRISIS_CHAT        → Chat session with crisis flag
- *   - REPEAT_CRISIS      → Same pseudonym flagged multiple times (pattern)
- *   - ENERGY_SPIKE       → Sudden energy increase for a user
- *   - SYSTEM_EVENT       → System-level events (lockouts, bulk imports, etc.)
+ * - CRISIS_POST → Flagged rant board post with crisis keywords
+ * - HIGH_ENERGY_POST → Post with energy score >= 8 (not flagged)
+ * - CRISIS_CHAT → Chat session with crisis flag
+ * - REPEAT_CRISIS → Same pseudonym flagged multiple times (pattern)
+ * - ENERGY_SPIKE → Sudden energy increase for a user
+ * - SYSTEM_EVENT → System-level events (lockouts, bulk imports, etc.)
  *
  * Lifecycle: ACTIVE → ACKNOWLEDGED → RESOLVED / ESCALATED
  */
@@ -47,8 +47,8 @@ public class CrisisAlert {
 
     /**
      * Alert source type:
-     *   CRISIS_POST, HIGH_ENERGY_POST, CRISIS_CHAT,
-     *   REPEAT_CRISIS, ENERGY_SPIKE, SYSTEM_EVENT
+     * CRISIS_POST, HIGH_ENERGY_POST, CRISIS_CHAT,
+     * REPEAT_CRISIS, ENERGY_SPIKE, SYSTEM_EVENT
      */
     @Column(nullable = false, length = 30)
     private String alertType;
@@ -79,11 +79,47 @@ public class CrisisAlert {
     private String chatSessionId;
 
     /**
-     * Outreach status: NONE, INVITED, DECLINED, ACTIVE, CONCLUDED
+     * Outreach status: NONE, INVITED, DECLINED, ALT_CARE_SENT, ACTIVE, CONCLUDED,
+     * WAITING
      */
     @Column(length = 30)
     @Builder.Default
     private String outreachStatus = "NONE";
+
+    /** Cumulative number of declined outreach invitations for this student case. */
+    @Column(columnDefinition = "integer default 0")
+    @Builder.Default
+    private Integer declineCount = 0;
+
+    /** Timestamp of the most recent student outreach decline. */
+    @Column
+    private LocalDateTime lastDeclinedAt;
+
+    /** Optional student-selected reason when declining consultation outreach. */
+    @Column(length = 200)
+    private String lastDeclineReason;
+
+    /**
+     * Alternative intervention taken after declined outreach:
+     * CARE_PACKAGE_SENT, REASSIGNED_COUNSELOR, PASSIVE_MONITORING
+     */
+    @Column(length = 40)
+    private String alternativeAction;
+
+    @Column
+    private LocalDateTime alternativeActionAt;
+
+    @Column(length = 100)
+    private String alternativeActionBy;
+
+    @Column(length = 1000)
+    private String alternativeCareNote;
+
+    @Column(length = 80)
+    private String recommendedExerciseCode;
+
+    @Column(length = 150)
+    private String recommendedExerciseTitle;
 
     /** Short title for the alert. */
     @Column(nullable = false, length = 200)
@@ -126,7 +162,9 @@ public class CrisisAlert {
     @Column(length = 2000)
     private String resolutionNotes;
 
-    /** Whether this resolved/escalated alert is archived by the professional team. */
+    /**
+     * Whether this resolved/escalated alert is archived by the professional team.
+     */
     @Column(nullable = false, columnDefinition = "boolean default false")
     @Builder.Default
     private boolean archived = false;
@@ -142,6 +180,7 @@ public class CrisisAlert {
 
     @PrePersist
     protected void onCreate() {
-        if (createdAt == null) createdAt = LocalDateTime.now();
+        if (createdAt == null)
+            createdAt = LocalDateTime.now();
     }
 }

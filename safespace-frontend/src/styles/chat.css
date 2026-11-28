@@ -2638,5 +2638,224 @@ body.has-student-bottom-nav .chat-layout {
   color: #0284C7;
 }
 
+/* =======================================================
+   DECLINE ALTERNATIVES & ASYNCHRONOUS CARE PACKAGE UI
+   Zero capsules, zero icon backgrounds, zero text-highlight fills
+   ======================================================= */
+
+.session-status-badge.care-note {
+  background: transparent !important;
+  border: 1px solid #CBD5E1;
+  border-radius: 0.25rem;
+  color: #243E4C;
+  font-weight: 600;
+  padding: 0.1rem 0.42rem;
+}
+
+.care-package-view-card {
+  border: 1px solid #CBD5E1;
+  border-radius: 0.5rem;
+  background: #FFFFFF;
+}
+
+.care-package-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748B;
+  margin-bottom: 0.3rem;
+}
+
+.care-package-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1rem;
+  border: 1px solid #E2E8F0;
+  border-radius: 0.5rem;
+  background: transparent;
+  margin-bottom: 1rem;
+}
+
+.care-package-tool-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.care-package-tool-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748B;
+}
+
+.care-package-tool-info strong {
+  font-size: 0.9rem;
+  color: #182A34;
+}
+
+.care-package-walkin-box {
+  padding: 0.8rem 1rem;
+  border: 1px solid #E2E8F0;
+  border-left: 3px solid #243E4C;
+  border-radius: 0.375rem;
+  background: transparent;
+  margin-bottom: 1rem;
+}
+
+.care-package-walkin-box p {
+  margin: 0.25rem 0 0;
+  font-size: 0.83rem;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.care-package-secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.care-package-action-btn {
+  padding: 0.55rem 1rem;
+  border-radius: 0.375rem;
+  border: 1px solid #CBD5E1;
+  background: transparent;
+  color: #243E4C;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.care-package-action-btn.primary {
+  border: 1.5px solid #182A34;
+  color: #182A34;
+  font-weight: 700;
+}
+
+.care-package-action-btn:hover {
+  border-color: #182A34;
+  color: #0F172A;
+}
+
+.decline-modal-intro {
+  font-size: 0.85rem;
+  color: #51646E;
+  line-height: 1.55;
+  margin: 0 0 0.85rem;
+}
+
+.decline-reason-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-bottom: 1.15rem;
+}
+
+.decline-reason-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.62rem 0.85rem;
+  border: 1px solid #E2E8F0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: #334155;
+  font-family: inherit;
+  font-size: 0.83rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.decline-reason-item i {
+  background: transparent !important;
+  border: none !important;
+  color: #64748B;
+  font-size: 0.88rem;
+  flex-shrink: 0;
+}
+
+.decline-reason-item.active {
+  border: 1.5px solid #182A34;
+  color: #182A34;
+  font-weight: 600;
+}
+
+.decline-reason-item.active i {
+  color: #182A34;
+}
+
+.decline-alt-section {
+  border-top: 1px solid #E2E8F0;
+  padding-top: 0.95rem;
+}
+
+.decline-alt-heading {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748B;
+  margin-bottom: 0.6rem;
+}
+
+.decline-alt-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.decline-alt-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.68rem 1rem;
+  border-radius: 0.375rem;
+  border: 1px solid #CBD5E1;
+  background: transparent;
+  color: #243E4C;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.decline-alt-btn i {
+  background: transparent !important;
+  border: none !important;
+  color: currentColor;
+  font-size: 0.86rem;
+}
+
+.decline-alt-btn.primary {
+  border: 1.5px solid #182A34;
+  color: #182A34;
+  font-weight: 700;
+}
+
+.decline-alt-btn.subtle {
+  border-color: #E2E8F0;
+  color: #64748B;
+  font-weight: 500;
+}
+
+.decline-alt-btn:hover:not(:disabled) {
+  border-color: #182A34;
+  color: #182A34;
+}
+
 
 

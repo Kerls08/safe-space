@@ -17,25 +17,25 @@ import java.util.NoSuchElementException;
  * REST controller for Anonymized Communication.
  *
  * Session lifecycle:
- *   POST   /api/chat/sessions                              — Student initiates chat
- *   PUT    /api/chat/sessions/{id}/accept                   — Professional accepts
- *   PUT    /api/chat/sessions/{id}/accept-invite            — Student accepts outreach invite
- *   PUT    /api/chat/sessions/{id}/decline-invite           — Student declines outreach invite
- *   PUT    /api/chat/sessions/{id}/close                    — Close session
- *   GET    /api/chat/sessions/{id}                          — Get session details
- *   GET    /api/chat/sessions/student/{pseudonym}           — Student's sessions
- *   GET    /api/chat/sessions/professional/{professionalId} — Professional queue
+ * POST /api/chat/sessions — Student initiates chat
+ * PUT /api/chat/sessions/{id}/accept — Professional accepts
+ * PUT /api/chat/sessions/{id}/accept-invite — Student accepts outreach invite
+ * PUT /api/chat/sessions/{id}/decline-invite — Student declines outreach invite
+ * PUT /api/chat/sessions/{id}/close — Close session
+ * GET /api/chat/sessions/{id} — Get session details
+ * GET /api/chat/sessions/student/{pseudonym} — Student's sessions
+ * GET /api/chat/sessions/professional/{professionalId} — Professional queue
  *
  * Messaging:
- *   POST   /api/chat/sessions/{id}/messages                 — Send a message
- *   GET    /api/chat/sessions/{id}/messages                 — Get messages
+ * POST /api/chat/sessions/{id}/messages — Send a message
+ * GET /api/chat/sessions/{id}/messages — Get messages
  *
  * Fallback:
- *   POST   /api/chat/heartbeat                              — Professional heartbeat
- *   GET    /api/chat/professional-status                    — Online status of all professionals
+ * POST /api/chat/heartbeat — Professional heartbeat
+ * GET /api/chat/professional-status — Online status of all professionals
  *
  * Analytics:
- *   GET    /api/chat/stats                                  — Chat statistics
+ * GET /api/chat/stats — Chat statistics
  */
 @RestController
 @RequestMapping("/api/chat")
@@ -94,14 +94,16 @@ public class AnonymousChatController {
     }
 
     /**
-     * Student declines an outreach invitation.
+     * Student declines an outreach invitation with an optional low-pressure reason.
      */
     @PutMapping("/sessions/{sessionId}/decline-invite")
     public ResponseEntity<ChatSessionResponse> declineInvite(
             @PathVariable String sessionId,
+            @RequestBody(required = false) Map<String, String> body,
             HttpServletRequest request) {
         String username = (String) request.getAttribute("auth.username");
-        ChatSessionResponse response = chatService.declineInvite(sessionId, username);
+        String reason = body != null ? body.get("reason") : null;
+        ChatSessionResponse response = chatService.declineInvite(sessionId, username, reason);
         return ResponseEntity.ok(response);
     }
 
@@ -134,8 +136,7 @@ public class AnonymousChatController {
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "sessionId", sessionId,
-                "message", "Conversation deleted successfully."
-        ));
+                "message", "Conversation deleted successfully."));
     }
 
     /**
@@ -223,12 +224,12 @@ public class AnonymousChatController {
         return ResponseEntity.ok(Map.of(
                 "status", "online",
                 "professionalId", professionalId,
-                "sessionId", sessionId
-        ));
+                "sessionId", sessionId));
     }
 
     /**
-     * Professional or student explicitly logs out or leaves chat — mark offline immediately.
+     * Professional or student explicitly logs out or leaves chat — mark offline
+     * immediately.
      */
     @PostMapping("/offline")
     public ResponseEntity<Map<String, Object>> offline(@RequestBody Map<String, String> body) {
@@ -243,8 +244,7 @@ public class AnonymousChatController {
         return ResponseEntity.ok(Map.of(
                 "status", "offline",
                 "professionalId", professionalId,
-                "sessionId", sessionId
-        ));
+                "sessionId", sessionId));
     }
 
     /**

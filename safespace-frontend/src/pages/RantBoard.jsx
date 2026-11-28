@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { postsApi } from '../services/api';
+import { postsApi, calmDownApi, chatApi } from '../services/api';
 import { getLinkAttributes } from '../utils/resourceUtils';
 import '../styles/rant.css';
 
@@ -115,28 +115,185 @@ function isSafeForPeerFeed(post) {
   return true;
 }
 
-const BOX_BREATHING_DATA = [
-  { name: 'Inhale', sub: 'Breathe in slowly through your nose...', duration: 4, phaseClass: 'inhale', sphereText: 'Inhale' },
-  { name: 'Hold', sub: 'Hold your breath gently. Stay still...', duration: 4, phaseClass: 'hold', sphereText: 'Hold' },
-  { name: 'Exhale', sub: 'Breathe out slowly and gently through your mouth...', duration: 4, phaseClass: 'exhale', sphereText: 'Exhale' },
-  { name: 'Hold', sub: 'Wait quietly before your next breath...', duration: 4, phaseClass: 'hold-empty', sphereText: 'Rest' }
+const FALLBACK_EXERCISES = [
+  {
+    exerciseCode: 'grounding-54321',
+    title: '5-4-3-2-1 Sensory Grounding',
+    subtitle: 'Anchor attention in the present room using five physical senses.',
+    rationale: 'Orienting to concrete sensory details helps stabilize attention when emotions feel intense.',
+    modality: 'GROUNDING',
+    icon: 'fas fa-hand',
+    emotionTags: '',
+    minEnergy: 7,
+    maxEnergy: 10,
+    crisisSafe: true,
+    priority: 5,
+    steps: [
+      { count: 5, sense: 'SEE', prompt: '5 things you can see', desc: 'Look around your space and notice five ordinary objects in view.', items: ['1. Something in front of you', '2. A surface or wall nearby', '3. An object within arm\'s reach', '4. A source of light or shadow', '5. One small detail you had not noticed'] },
+      { count: 4, sense: 'TOUCH', prompt: '4 things you can feel', desc: 'Notice four physical sensations against your hands, feet, or posture.', items: ['1. Both feet resting on the floor', '2. Fabric of your clothing', '3. Support of the chair or desk', '4. Temperature of the air on your skin'] },
+      { count: 3, sense: 'HEAR', prompt: '3 sounds you can hear', desc: 'Pause quietly and identify three distinct sounds near or far.', items: ['1. A steady background hum or fan', '2. A distant sound outside', '3. The sound of your own breathing'] },
+      { count: 2, sense: 'SMELL', prompt: '2 scents around you', desc: 'Breathe gently through your nose and notice two familiar scents.', items: ['1. Fresh air, paper, or soap nearby', '2. A familiar everyday scent'] },
+      { count: 1, sense: 'TASTE', prompt: '1 taste you notice', desc: 'Notice one neutral taste right now, or take a slow sip of water.', items: ['1. Water, mint, or a neutral breath'] }
+    ],
+    completionMessage: 'You completed the grounding check-in. Support resources remain available whenever needed.'
+  },
+  {
+    exerciseCode: 'box-breathing-444',
+    title: 'Slow Box Breathing',
+    subtitle: 'Steady four-part breath pacing to regulate physical tension.',
+    rationale: 'A balanced breathing rhythm helps settle autonomic tension.',
+    modality: 'BREATHING',
+    icon: 'fas fa-wind',
+    emotionTags: 'Anxious,Frustrated,Angry,Neutral',
+    minEnergy: 4,
+    maxEnergy: 7,
+    crisisSafe: false,
+    priority: 10,
+    inhaleSeconds: 4,
+    holdSeconds: 4,
+    exhaleSeconds: 4,
+    holdAfterExhaleSeconds: 4,
+    recommendedCycles: 4,
+    allowSkipHold: true,
+    steps: [],
+    completionMessage: 'Well done taking a steady pause for your breathing.'
+  },
+  {
+    exerciseCode: 'pmr-5-step',
+    title: 'Progressive Muscle Relaxation',
+    subtitle: 'Release physical tightness step by step across five muscle groups.',
+    rationale: 'Gentle contrast between muscle tension and release helps your body let go of stress.',
+    modality: 'MUSCLE',
+    icon: 'fas fa-person',
+    emotionTags: 'Angry,Frustrated,Anxious',
+    minEnergy: 4,
+    maxEnergy: 8,
+    crisisSafe: false,
+    priority: 20,
+    steps: [
+      { target: 'Hands and Forearms', tenseSeconds: 5, releaseSeconds: 10, tenseTip: 'Clench both hands moderately without causing pain.', releaseTip: 'Unclench your fingers completely and notice warmth returning to your palms.' },
+      { target: 'Shoulders and Neck', tenseSeconds: 5, releaseSeconds: 10, tenseTip: 'Lift both shoulders gently toward your ears.', releaseTip: 'Let your shoulders drop down fully and rest heavy.' },
+      { target: 'Forehead and Jaw', tenseSeconds: 5, releaseSeconds: 10, tenseTip: 'Squint gently and press your lips together without clenching hard.', releaseTip: 'Unclench your jaw, part your teeth slightly, and smooth your forehead.' },
+      { target: 'Chest and Upper Back', tenseSeconds: 5, releaseSeconds: 10, tenseTip: 'Draw a steady breath and gently draw your shoulder blades back.', releaseTip: 'Exhale slowly and let your upper back settle into the chair.' },
+      { target: 'Feet and Calves', tenseSeconds: 5, releaseSeconds: 10, tenseTip: 'Press your heels lightly against the floor and flex your toes.', releaseTip: 'Release your feet completely and let your legs rest still.' }
+    ],
+    completionMessage: 'Take one final unhurried breath and notice where your body feels lighter.'
+  },
+  {
+    exerciseCode: 'three-good-things',
+    title: '3 Good Things Journal',
+    subtitle: 'Record three small, concrete moments of steadiness or gratitude.',
+    rationale: 'Quiet written reflection supports perspective during low-to-moderate emotional heaviness.',
+    modality: 'JOURNAL',
+    icon: 'fas fa-pen',
+    emotionTags: 'Sad,Lonely,Neutral,Relieved,Happy',
+    minEnergy: 1,
+    maxEnergy: 6,
+    crisisSafe: false,
+    priority: 25,
+    steps: [
+      { prompt: 'One small moment or person that brought comfort today', placeholder: 'Write a brief private note...' },
+      { prompt: 'Something ordinary you appreciated seeing, hearing, or tasting', placeholder: 'Even a quiet break or warm drink counts...' },
+      { prompt: 'One effort you made today, however small', placeholder: 'Getting through class, resting, or asking for help...' }
+    ],
+    completionMessage: 'Saved privately to your account. Only you can view or delete your journal entries.'
+  },
+  {
+    exerciseCode: 'mindful-affirmations',
+    title: 'Grounded Reflection Prompts',
+    subtitle: 'Read non-judgmental reminders paired with a brief self-check prompt.',
+    rationale: 'A brief reflective pause supports steady self-awareness without pressure.',
+    modality: 'AFFIRMATION',
+    icon: 'fas fa-compass',
+    emotionTags: 'Sad,Lonely,Neutral,Relieved,Happy',
+    minEnergy: 1,
+    maxEnergy: 4,
+    crisisSafe: false,
+    priority: 12,
+    steps: [
+      { quote: 'You do not have to resolve everything today. Taking the next manageable step is enough.', prompt: 'What is one manageable step you can take in the next hour?' },
+      { quote: 'Rest is part of recovery, not a reward you have to earn first.', prompt: 'What kind of brief rest does your mind or body need right now?' },
+      { quote: 'Difficult afternoons do not erase the progress you have already made.', prompt: 'Think of a past challenge you navigated. What helped you get through it?' }
+    ],
+    completionMessage: 'Thank you for pausing to check in with yourself.'
+  }
 ];
 
-const GROUNDING_DATA = [
-  { count: 5, sense: 'SEE', icon: 'fas fa-eye', prompt: '5 things you can SEE', desc: 'Look around you. Find 5 things you can see (like a pen, a wall, a shoe, or a window).', items: ['1. Something you can see', '2. Something you can see', '3. Something you can see', '4. Something you can see', '5. Something you can see'] },
-  { count: 4, sense: 'TOUCH', icon: 'fas fa-hand', prompt: '4 things you can TOUCH', desc: 'Find 4 things you can feel with your hands or body (like your shirt, a smooth desk, or the floor).', items: ['1. Something you can touch', '2. Something you can touch', '3. Something you can touch', '4. Something you can touch'] },
-  { count: 3, sense: 'HEAR', icon: 'fas fa-ear-listen', prompt: '3 things you can HEAR', desc: 'Listen quietly. Find 3 sounds you can hear (like people talking far away, a fan humming, or your breath).', items: ['1. A sound you can hear', '2. A sound you can hear', '3. A sound you can hear'] },
-  { count: 2, sense: 'SMELL', icon: 'fas fa-wind', prompt: '2 things you can SMELL', desc: 'Breathe in gently. Find 2 smells around you (like soap, fresh air, paper, food, or your clothes).', items: ['1. A smell around you', '2. A smell around you'] },
-  { count: 1, sense: 'TASTE', icon: 'fas fa-droplet', prompt: '1 thing you can TASTE', desc: 'Notice 1 taste in your mouth (like water, mint, food you ate earlier, or take a sip of water).', items: ['1. A taste in your mouth'] }
-];
+const KIT_MODALITY_LABELS = {
+  BREATHING: 'Breathing',
+  GROUNDING: 'Grounding',
+  MUSCLE: 'Muscle Relaxation',
+  JOURNAL: 'Journal',
+  AFFIRMATION: 'Affirmations'
+};
 
-const PMR_DATA = [
-  { target: 'Hands & Arms', icon: 'fa-hand', tenseTip: 'Make tight fists with both hands. Squeeze hard and feel your arms tighten up.', releaseTip: 'Open your hands completely. Let your fingers go loose and feel the tension leave.' },
-  { target: 'Shoulders & Neck', icon: 'fa-user-tie', tenseTip: 'Pull your shoulders up high towards your ears. Hold tight and feel the squeeze.', releaseTip: 'Drop your shoulders all the way down. Let them feel heavy, loose, and completely rested.' },
-  { target: 'Face & Jaw', icon: 'fa-face-smile', tenseTip: 'Close your eyes tight, squeeze your face, and bite down gently. Hold it tight.', releaseTip: 'Let go. Relax your eyes, loosen your mouth, and let your whole face go soft.' },
-  { target: 'Chest & Tummy', icon: 'fa-lungs', tenseTip: 'Take a deep breath and make your tummy muscles tight and firm. Hold it in.', releaseTip: 'Breathe out all the air. Let your stomach relax and feel soft and loose.' },
-  { target: 'Feet & Lower Legs', icon: 'fa-shoe-prints', tenseTip: 'Point your toes down and tighten the back of your legs. Feel the tight squeeze.', releaseTip: 'Relax your feet and toes completely. Feel all the tightness melt away.' }
-];
+function buildBreathingPhases(exercise, pace = 'STANDARD', skipHold = false) {
+  let inhale = Number(exercise?.inhaleSeconds) || 4;
+  let hold = exercise?.holdSeconds !== undefined && exercise?.holdSeconds !== null ? Number(exercise.holdSeconds) : 4;
+  let exhale = Number(exercise?.exhaleSeconds) || 4;
+  let holdAfter = exercise?.holdAfterExhaleSeconds !== undefined && exercise?.holdAfterExhaleSeconds !== null ? Number(exercise.holdAfterExhaleSeconds) : 4;
+
+  if (pace === 'GENTLE') {
+    inhale = Math.max(3, inhale - 1);
+    exhale = Math.max(3, exhale - 1);
+    if (hold > 0) hold = Math.max(2, hold - 1);
+    if (holdAfter > 0) holdAfter = Math.max(2, holdAfter - 1);
+  } else if (pace === 'SLOW') {
+    inhale = Math.min(8, inhale + 1);
+    exhale = Math.min(10, exhale + 1);
+  }
+
+  if (skipHold && exercise?.allowSkipHold !== false) {
+    hold = 0;
+    holdAfter = 0;
+  }
+
+  const customSteps = Array.isArray(exercise?.steps) ? exercise.steps : [];
+  const findInstruction = (phaseName, fallback) => {
+    const match = customSteps.find((s) => s.phase === phaseName);
+    return match?.instruction || fallback;
+  };
+
+  const phases = [
+    {
+      name: 'Inhale',
+      sub: findInstruction('inhale', 'Breathe in gently through your nose.'),
+      duration: inhale,
+      phaseClass: 'inhale',
+      sphereText: 'Inhale'
+    }
+  ];
+
+  if (hold > 0) {
+    phases.push({
+      name: 'Hold',
+      sub: findInstruction('hold', 'Pause comfortably without straining.'),
+      duration: hold,
+      phaseClass: 'hold',
+      sphereText: 'Hold'
+    });
+  }
+
+  phases.push({
+    name: 'Exhale',
+    sub: findInstruction('exhale', 'Exhale slowly and evenly through your mouth.'),
+    duration: exhale,
+    phaseClass: 'exhale',
+    sphereText: 'Exhale'
+  });
+
+  if (holdAfter > 0) {
+    phases.push({
+      name: 'Rest',
+      sub: findInstruction('holdAfterExhale', 'Rest quietly before your next breath.'),
+      duration: holdAfter,
+      phaseClass: 'hold-empty',
+      sphereText: 'Rest'
+    });
+  }
+
+  return phases;
+}
 
 function getTimeAgo(dateStr) {
   if (!dateStr) return 'just now';
@@ -183,10 +340,10 @@ function renderResourceCard(r, key) {
   const defaultIcon = isTel
     ? 'fas fa-phone'
     : isSms
-    ? 'fas fa-comment'
-    : r.category === 'CAMPUS'
-    ? 'fas fa-building-columns'
-    : 'fas fa-link';
+      ? 'fas fa-comment'
+      : r.category === 'CAMPUS'
+        ? 'fas fa-building-columns'
+        : 'fas fa-link';
   const iconClass = r.icon || defaultIcon;
   const catLabel = getCategoryLabel(r.category);
   const isUrgent = !!r.crisisOnly;
@@ -221,11 +378,22 @@ function renderResourceCard(r, key) {
 }
 
 export default function RantBoard() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const { role, fullName, username } = useAuth();
   const isProfessional = role === 'PROFESSIONAL' || role === 'SUPER_ADMIN';
 
   // Active Tab: 'share', 'feed', 'mine', 'calm', 'resources'
   const [activeTab, setActiveTab] = useState(isProfessional ? 'feed' : 'share');
+  const [counselorCarePackages, setCounselorCarePackages] = useState([]);
+  const [dismissedCareIds, setDismissedCareIds] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('safespace_dismissed_care_packages') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const handledExerciseParamRef = useRef(null);
 
   // Share form states
   const [selectedEmotion, setSelectedEmotion] = useState('Anxious');
@@ -283,19 +451,38 @@ export default function RantBoard() {
   const [resources, setResources] = useState([]);
   const [resourcesLoading, setResourcesLoading] = useState(false);
 
+  // Dynamic Calm-Down Kit Catalog, Preferences & Private Journal
+  const [kitExercises, setKitExercises] = useState(FALLBACK_EXERCISES);
+  const [kitLoading, setKitLoading] = useState(false);
+  const [kitFilter, setKitFilter] = useState('ALL');
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [journalDrawerOpen, setJournalDrawerOpen] = useState(false);
+  const [kitPreferences, setKitPreferences] = useState({
+    pinnedExerciseCodes: [],
+    preferredPace: 'STANDARD',
+    skipBreathHold: false,
+    preferredModality: 'ANY'
+  });
+  const [journalHistory, setJournalHistory] = useState([]);
+
   // Calm-Down Kit Modal State
   const [kitModalOpen, setKitModalOpen] = useState(false);
-  const [activeKit, setActiveKit] = useState(null); // 'breathing', 'grounding', 'muscle', 'journal'
+  const [activeExercise, setActiveExercise] = useState(null);
+  const [activeSessionId, setActiveSessionId] = useState(null);
+  const [sessionFeedback, setSessionFeedback] = useState(null);
   const [isKitPaused, setIsKitPaused] = useState(false);
   const [kitStep, setKitStep] = useState(0);
   const [kitCountdown, setKitCountdown] = useState(4);
   const [breathingCycle, setBreathingCycle] = useState(1);
   const [groundingChecks, setGroundingChecks] = useState({});
-  const [journalEntries, setJournalEntries] = useState({ one: '', two: '', three: '' });
-  const [journalSaved, setJournalSaved] = useState(false);
+  const [journalInputs, setJournalInputs] = useState({});
+  const [journalSaving, setJournalSaving] = useState(false);
+  const [journalSavedResult, setJournalSavedResult] = useState(null);
+  const [affirmationNote, setAffirmationNote] = useState('');
   const kitTimerRef = useRef(null);
   const kitStepRef = useRef(0);
   const kitCountdownRef = useRef(4);
+  const kitOpenedAtRef = useRef(null);
 
   // Pre-submission crisis resources banner listener (energyScore >= 9)
   useEffect(() => {
@@ -305,7 +492,7 @@ export default function RantBoard() {
           setCrisisResources(res);
           setCrisisBannerVisible(true);
         }
-      }).catch(() => {});
+      }).catch(() => { });
     } else if (energyScore < 9) {
       setCrisisBannerVisible(false);
       setCrisisBannerDismissed(false);
@@ -386,14 +573,85 @@ export default function RantBoard() {
     }
   }, []);
 
+  // Fetch Dynamic Calm-Down Kit, Student Comfort Preferences & Private Journal
+  const loadCalmDownData = useCallback(async (silent = false) => {
+    if (isProfessional) return;
+    if (!silent) setKitLoading(true);
+    try {
+      const [exData, prefData, journalData, userSess] = await Promise.all([
+        calmDownApi.getActiveExercises().catch(() => null),
+        calmDownApi.getPreferences().catch(() => null),
+        calmDownApi.getJournalEntries().catch(() => []),
+        username ? chatApi.getUserSessions(username).catch(() => []) : Promise.resolve([])
+      ]);
+      if (Array.isArray(exData) && exData.length > 0) {
+        setKitExercises(exData);
+      }
+      if (Array.isArray(userSess)) {
+        const careList = userSess.filter((s) => s && s.status === 'CARE_PACKAGE');
+        setCounselorCarePackages(careList);
+      }
+      if (prefData) {
+        setKitPreferences({
+          pinnedExerciseCodes: Array.isArray(prefData.pinnedExerciseCodes) ? prefData.pinnedExerciseCodes : [],
+          preferredPace: prefData.preferredPace || 'STANDARD',
+          skipBreathHold: Boolean(prefData.skipBreathHold),
+          preferredModality: prefData.preferredModality || 'ANY'
+        });
+      }
+      setJournalHistory(Array.isArray(journalData) ? journalData : []);
+    } catch (err) {
+      console.warn('Calm-Down Kit load error:', err);
+    } finally {
+      if (!silent) setKitLoading(false);
+    }
+  }, [isProfessional]);
+
   // Initial load
   useEffect(() => {
     loadFeed(0, false);
     if (!isProfessional) {
       loadMyPosts();
       loadResources();
+      loadCalmDownData();
     }
-  }, [loadFeed, loadMyPosts, loadResources, isProfessional]);
+  }, [loadFeed, loadMyPosts, loadResources, loadCalmDownData, isProfessional]);
+
+  // Deep-link handling for ?tab=calm|resources and ?exercise=<code>
+  useEffect(() => {
+    if (isProfessional) return;
+    const params = new URLSearchParams(location.search || '');
+    const requestedTab = params.get('tab');
+    if (requestedTab === 'calm' || requestedTab === 'resources' || requestedTab === 'share' || requestedTab === 'feed') {
+      setActiveTab(requestedTab);
+      if (requestedTab === 'calm') loadCalmDownData(kitExercises.length > 0);
+      if (requestedTab === 'resources') loadResources(resources.length > 0);
+    }
+  }, [location.search, isProfessional, loadCalmDownData, loadResources, kitExercises.length, resources.length]);
+
+  useEffect(() => {
+    if (isProfessional) return;
+    const params = new URLSearchParams(location.search || '');
+    const exCode = params.get('exercise');
+    if (!exCode || handledExerciseParamRef.current === exCode) return;
+    const matched = kitExercises.find((ex) => ex.exerciseCode === exCode);
+    if (matched) {
+      handledExerciseParamRef.current = exCode;
+      setActiveTab('calm');
+      openExercise(matched);
+    }
+  }, [location.search, kitExercises, isProfessional]);
+
+  const handleDismissCarePackage = (sessionId) => {
+    if (!sessionId) return;
+    setDismissedCareIds((prev) => {
+      const next = prev.includes(sessionId) ? prev : [...prev, sessionId];
+      try {
+        localStorage.setItem('safespace_dismissed_care_packages', JSON.stringify(next));
+      } catch { }
+      return next;
+    });
+  };
 
   // Handle Tab Switch
   const handleSwitchTab = (tabId) => {
@@ -405,9 +663,10 @@ export default function RantBoard() {
       setLastSeenMyPostsAt(now);
       try {
         localStorage.setItem('safespace_last_seen_my_posts', String(now));
-      } catch {}
+      } catch { }
       loadMyPosts(myPosts.length > 0);
     }
+    if (tabId === 'calm') loadCalmDownData(kitExercises.length > 0);
     if (tabId === 'resources') loadResources(resources.length > 0);
   };
 
@@ -417,7 +676,7 @@ export default function RantBoard() {
       setLastSeenMyPostsAt(now);
       try {
         localStorage.setItem('safespace_last_seen_my_posts', String(now));
-      } catch {}
+      } catch { }
     }
   }, [activeTab]);
 
@@ -547,29 +806,149 @@ export default function RantBoard() {
     }
   };
 
+  // Dynamic Breathing Phases for Currently Open Exercise
+  const activeBreathingPhases = useMemo(() => {
+    if (!activeExercise || activeExercise.modality !== 'BREATHING') return [];
+    return buildBreathingPhases(
+      activeExercise,
+      kitPreferences.preferredPace,
+      kitPreferences.skipBreathHold
+    );
+  }, [activeExercise, kitPreferences.preferredPace, kitPreferences.skipBreathHold]);
+
   // Calm-Down Kit Controllers
-  const openKit = (type) => {
-    setActiveKit(type);
+  const openExercise = async (exerciseObj, existingSessionId = null) => {
+    if (!exerciseObj) return;
+    const phases = exerciseObj.modality === 'BREATHING'
+      ? buildBreathingPhases(exerciseObj, kitPreferences.preferredPace, kitPreferences.skipBreathHold)
+      : [];
+    const firstDuration = phases.length > 0 ? phases[0].duration : 4;
+
+    setActiveExercise(exerciseObj);
+    setActiveSessionId(existingSessionId);
+    setSessionFeedback(null);
     setIsKitPaused(false);
     kitStepRef.current = 0;
-    kitCountdownRef.current = 4;
+    kitCountdownRef.current = firstDuration;
+    kitOpenedAtRef.current = Date.now();
     setKitStep(0);
     setBreathingCycle(1);
-    setKitCountdown(4);
+    setKitCountdown(firstDuration);
     setGroundingChecks({});
-    setJournalSaved(false);
+    setJournalInputs({});
+    setJournalSavedResult(null);
+    setAffirmationNote('');
     setKitModalOpen(true);
     document.body.style.overflow = 'hidden';
     document.body.classList.add('kit-modal-open');
+
+    if (!existingSessionId) {
+      const started = await calmDownApi.startSession({
+        exerciseCode: exerciseObj.exerciseCode,
+        emotionTag: selectedEmotion,
+        energyScore
+      });
+      if (started?.sessionId) {
+        setActiveSessionId(started.sessionId);
+      }
+    }
   };
 
-  const closeKit = () => {
+  const recordExerciseCompletion = async (rating = null) => {
+    if (rating) setSessionFeedback(rating);
+    if (!activeSessionId) return;
+    const elapsed = kitOpenedAtRef.current
+      ? Math.max(1, Math.round((Date.now() - kitOpenedAtRef.current) / 1000))
+      : 15;
+    await calmDownApi.completeSession({
+      sessionId: activeSessionId,
+      durationSeconds: elapsed,
+      feedbackRating: rating
+    });
+  };
+
+  const closeKit = async (completed = false) => {
     if (kitTimerRef.current) clearInterval(kitTimerRef.current);
+    if (completed && activeSessionId && !sessionFeedback) {
+      recordExerciseCompletion(null);
+    }
     setKitModalOpen(false);
-    setActiveKit(null);
+    setActiveExercise(null);
+    setActiveSessionId(null);
     document.body.style.overflow = '';
     document.body.classList.remove('kit-modal-open');
-    showToast('Great job taking care of yourself.');
+  };
+
+  const handleUpdatePreference = async (partial) => {
+    const optimistic = { ...kitPreferences, ...partial };
+    setKitPreferences(optimistic);
+    try {
+      const saved = await calmDownApi.updatePreferences(optimistic);
+      if (saved) {
+        setKitPreferences({
+          pinnedExerciseCodes: Array.isArray(saved.pinnedExerciseCodes) ? saved.pinnedExerciseCodes : optimistic.pinnedExerciseCodes,
+          preferredPace: saved.preferredPace || optimistic.preferredPace,
+          skipBreathHold: Boolean(saved.skipBreathHold),
+          preferredModality: saved.preferredModality || optimistic.preferredModality
+        });
+      }
+    } catch (err) {
+      showToast(err.message || 'Unable to save preference.');
+    }
+  };
+
+  const handleTogglePinExercise = async (e, exerciseCode) => {
+    e.stopPropagation();
+    const current = kitPreferences.pinnedExerciseCodes || [];
+    const exists = current.includes(exerciseCode);
+    const nextPinned = exists
+      ? current.filter((c) => c !== exerciseCode)
+      : [...current, exerciseCode];
+    await handleUpdatePreference({ pinnedExerciseCodes: nextPinned });
+    showToast(exists ? 'Removed from your saved kit.' : 'Saved to your Calm-Down Kit.');
+  };
+
+  const handleSaveJournal = async () => {
+    if (!activeExercise) return;
+    const steps = Array.isArray(activeExercise.steps) ? activeExercise.steps : [];
+    const entries = steps
+      .map((s, idx) => ({
+        prompt: s.prompt || `Reflection ${idx + 1}`,
+        response: (journalInputs[idx] || '').trim()
+      }))
+      .filter((item) => item.response.length > 0);
+
+    if (entries.length === 0) {
+      showToast('Write at least one reflection before saving.');
+      return;
+    }
+
+    setJournalSaving(true);
+    try {
+      const res = await calmDownApi.saveJournalEntry({
+        exerciseCode: activeExercise.exerciseCode,
+        exerciseTitle: activeExercise.title,
+        entries
+      });
+      setJournalSavedResult(res);
+      await recordExerciseCompletion('better');
+      const updatedJournal = await calmDownApi.getJournalEntries().catch(() => []);
+      setJournalHistory(Array.isArray(updatedJournal) ? updatedJournal : []);
+    } catch (err) {
+      showToast(err.message || 'Failed to save reflection.');
+    } finally {
+      setJournalSaving(false);
+    }
+  };
+
+  const handleDeleteJournalItem = async (id) => {
+    try {
+      await calmDownApi.deleteJournalEntry(id);
+      setJournalHistory((prev) => prev.filter((item) => item.id !== id));
+      showToast('Journal reflection permanently deleted.');
+    } catch (err) {
+      showToast(err.message || 'Unable to delete reflection.');
+    }
   };
 
   // Ensure body scroll lock and modal state are cleaned up on unmount
@@ -581,28 +960,42 @@ export default function RantBoard() {
   }, []);
 
   const handleSelectBreathingPhase = (phaseIndex) => {
+    if (!activeBreathingPhases[phaseIndex]) return;
+    const dur = activeBreathingPhases[phaseIndex].duration;
     kitStepRef.current = phaseIndex;
-    kitCountdownRef.current = 4;
+    kitCountdownRef.current = dur;
     setKitStep(phaseIndex);
-    setKitCountdown(4);
+    setKitCountdown(dur);
   };
 
-  // Box Breathing Timer (Reliable non-nested phase sequencer)
+  // Reset phase index smoothly if user toggles Skip Breath-Hold while modal is open
   useEffect(() => {
-    if (!kitModalOpen || activeKit !== 'breathing') return;
+    if (!kitModalOpen || activeExercise?.modality !== 'BREATHING' || activeBreathingPhases.length === 0) return;
+    const safeIdx = kitStepRef.current >= activeBreathingPhases.length ? 0 : kitStepRef.current;
+    const dur = activeBreathingPhases[safeIdx].duration;
+    kitStepRef.current = safeIdx;
+    kitCountdownRef.current = dur;
+    setKitStep(safeIdx);
+    setKitCountdown(dur);
+  }, [activeBreathingPhases, kitModalOpen, activeExercise]);
+
+  // Dynamic Breathing Timer
+  useEffect(() => {
+    if (!kitModalOpen || activeExercise?.modality !== 'BREATHING' || activeBreathingPhases.length === 0) return;
 
     kitTimerRef.current = setInterval(() => {
       if (isKitPaused) return;
 
       if (kitCountdownRef.current <= 1) {
-        kitCountdownRef.current = 4;
-        const nextStep = (kitStepRef.current + 1) % 4;
+        const nextStep = (kitStepRef.current + 1) % activeBreathingPhases.length;
+        const nextDuration = activeBreathingPhases[nextStep].duration;
         kitStepRef.current = nextStep;
+        kitCountdownRef.current = nextDuration;
         if (nextStep === 0) {
           setBreathingCycle((c) => c + 1);
         }
         setKitStep(nextStep);
-        setKitCountdown(4);
+        setKitCountdown(nextDuration);
       } else {
         kitCountdownRef.current -= 1;
         setKitCountdown(kitCountdownRef.current);
@@ -610,7 +1003,37 @@ export default function RantBoard() {
     }, 1000);
 
     return () => clearInterval(kitTimerRef.current);
-  }, [kitModalOpen, activeKit, isKitPaused]);
+  }, [kitModalOpen, activeExercise, activeBreathingPhases, isKitPaused]);
+
+  // Contextual Matching & Personalized Sorting for Calm-Down Kit Tab
+  const isContextualMatch = useCallback((ex) => {
+    const inEnergy = energyScore >= (ex.minEnergy || 1) && energyScore <= (ex.maxEnergy || 10);
+    if (!inEnergy) return false;
+    if (!ex.emotionTags || !ex.emotionTags.trim()) return true;
+    const tags = ex.emotionTags.split(',').map((t) => t.trim().toLowerCase());
+    return tags.includes(selectedEmotion.toLowerCase());
+  }, [energyScore, selectedEmotion]);
+
+  const displayedExercises = useMemo(() => {
+    const pinnedSet = new Set(kitPreferences.pinnedExerciseCodes || []);
+    return [...kitExercises]
+      .map((ex) => ({
+        ...ex,
+        pinned: pinnedSet.has(ex.exerciseCode),
+        matched: isContextualMatch(ex)
+      }))
+      .filter((ex) => {
+        if (kitFilter === 'ALL') return true;
+        if (kitFilter === 'MATCHED') return ex.matched;
+        if (kitFilter === 'SAVED') return ex.pinned;
+        return ex.modality === kitFilter;
+      })
+      .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        if (a.matched !== b.matched) return a.matched ? -1 : 1;
+        return (a.priority || 50) - (b.priority || 50);
+      });
+  }, [kitExercises, kitPreferences.pinnedExerciseCodes, kitFilter, isContextualMatch]);
 
   // Energy Class Helper
   const getEnergyClass = (score) => {
@@ -718,7 +1141,7 @@ export default function RantBoard() {
 
               {/* Header */}
               <div className="compose-header">
-                
+
                 <div>
                   <h2>Express Yourself</h2>
                   <p>Your identity stays completely detached. Be honest; this is your safe space.</p>
@@ -896,14 +1319,14 @@ export default function RantBoard() {
                     <div className="auto-reply-card crisis">
                       <h4><i className="fas fa-hand-holding-heart"></i> Your thoughts have been heard</h4>
                       <p>
-                        We hear you, and we care about how you're feeling. Your post has been received. 
+                        We hear you, and we care about how you're feeling. Your post has been received.
                         A counselor has been notified and may reach out to you through the{' '}
                         <Link to="/anon-chat" style={{ color: '#243E4C', fontWeight: 700, textDecoration: 'none', borderBottom: '1.5px solid #7E9F9D' }}>
                           Anonymous Chat
                         </Link>.
                       </p>
                       <p style={{ marginTop: '0.5rem', fontSize: '0.75rem', color: '#51646E' }}>
-                        To protect other students who may be vulnerable, your post will not appear on the Peer Mirror. 
+                        To protect other students who may be vulnerable, your post will not appear on the Peer Mirror.
                         But your voice matters and help is on the way.
                       </p>
                     </div>
@@ -935,21 +1358,32 @@ export default function RantBoard() {
 
                   {/* Adaptive Calm-Down Kit Recommendation */}
                   {autoReplyData.calmDownKit && (
-                    <div style={{ marginTop: '1rem', background: '#F4F7F7', border: '1px solid #E1E8EB', borderRadius: '0.75rem', padding: '1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#182A34' }}>
-                          <i className="fas fa-spa" style={{ marginRight: '6px', color: '#243E4C' }}></i> Recommended Calm-Down Exercise
+                    <div className="cdk-post-rx">
+                      <div className="cdk-post-rx-body">
+                        <div className="cdk-post-rx-eyebrow">
+                          Recommended Calm-Down Intervention · {autoReplyData.calmDownKit.tierLabel || 'Adaptive Match'}
                         </div>
-                        <div style={{ fontSize: '0.8rem', color: '#51646E', marginTop: '2px' }}>
-                          {autoReplyData.calmDownKit.exerciseType || 'Box Breathing'}. Take a moment to regain composure.
+                        <div className="cdk-post-rx-title">
+                          <i className={autoReplyData.calmDownKit.exercise?.icon || 'fas fa-spa'}></i>
+                          <span>{autoReplyData.calmDownKit.exerciseTitle || 'Guided Calming Exercise'}</span>
                         </div>
+                        <p className="cdk-post-rx-desc">
+                          {autoReplyData.calmDownKit.rationale || 'Pause at your own pace if a guided exercise feels helpful right now.'}
+                        </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => openKit(autoReplyData.calmDownKit.exerciseType === '5-4-3-2-1 Grounding' ? 'grounding' : autoReplyData.calmDownKit.exerciseType === 'Progressive Muscle Relaxation' ? 'muscle' : 'breathing')}
-                        style={{ background: '#243E4C', color: '#fff', border: 'none', padding: '0.5rem 1rem', borderRadius: '0.5rem', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                        className="cdk-outline-btn primary"
+                        onClick={() => {
+                          const rx = autoReplyData.calmDownKit;
+                          const targetEx = rx.exercise
+                            || kitExercises.find((e) => e.exerciseCode === rx.exerciseCode)
+                            || kitExercises[0]
+                            || FALLBACK_EXERCISES[0];
+                          openExercise(targetEx, rx.sessionId || null);
+                        }}
                       >
-                        <i className="fas fa-play"></i> Start Exercise
+                        <span>Begin Exercise</span>
                       </button>
                     </div>
                   )}
@@ -1221,27 +1655,294 @@ export default function RantBoard() {
         {/* TAB 4: Calm-Down Kit */}
         {!isProfessional && activeTab === 'calm' && (
           <div className="tab-panel active" id="panelCalm">
-            <div className="kit-grid">
-              <div className="kit-card" data-kit="breathing" onClick={() => openKit('breathing')}>
-                <div className="kit-icon breathing"><i className="fas fa-wind"></i></div>
-                <h4>Slow Box Breathing</h4>
-                <p>Breathe in, hold, and breathe out for 4 seconds</p>
+            <div className="cdk-panel-shell">
+              {/* Editorial Header & Progressive Disclosure Controls */}
+              <div className="cdk-panel-header">
+                <div className="cdk-panel-heading">
+                  <h2>Calm-Down Kit</h2>
+                  <p>
+                    Counselor-curated self-regulation exercises tailored to your comfort pace and current check-in ({selectedEmotion}, Intensity {energyScore}/10).
+                  </p>
+                </div>
+                <div className="cdk-panel-links">
+                  <button
+                    type="button"
+                    className={`cdk-text-toggle ${prefsOpen ? 'active' : ''}`}
+                    onClick={() => {
+                      setPrefsOpen((v) => !v);
+                      if (!prefsOpen) setJournalDrawerOpen(false);
+                    }}
+                  >
+                    <i className="fas fa-sliders"></i>
+                    <span>Comfort Preferences</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`cdk-text-toggle ${journalDrawerOpen ? 'active' : ''}`}
+                    onClick={() => {
+                      setJournalDrawerOpen((v) => !v);
+                      if (!journalDrawerOpen) setPrefsOpen(false);
+                    }}
+                  >
+                    <i className="fas fa-book"></i>
+                    <span>Private Journal ({journalHistory.length})</span>
+                  </button>
+                </div>
               </div>
-              <div className="kit-card" data-kit="grounding" onClick={() => openKit('grounding')}>
-                <div className="kit-icon grounding"><i className="fas fa-hand"></i></div>
-                <h4>5-4-3-2-1 Grounding</h4>
-                <p>Use your 5 senses to feel calm and peaceful</p>
+
+              {/* Asynchronous Care Package Notice (if sent by Counseling Staff after declined outreach) */}
+              {counselorCarePackages
+                .filter((cp) => cp && cp.sessionId && !dismissedCareIds.includes(cp.sessionId))
+                .slice(0, 1)
+                .map((cp) => {
+                  const matchedEx = kitExercises.find(
+                    (ex) => ex.exerciseCode === cp.carePackageExerciseCode
+                  ) || kitExercises[0];
+                  return (
+                    <div key={cp.sessionId} className="cdk-care-package-card" role="region" aria-label="Self-guided care note">
+                      <div className="cdk-care-package-top">
+                        <div>
+                          <div className="cdk-care-package-kicker">
+                            Self-Guided Care Note from {cp.carePackageSentBy || cp.professionalName || 'Counseling Staff'} • No reply required
+                          </div>
+                          <p className="cdk-care-package-note">
+                            {cp.carePackageNote || 'Your space is respected. You can try this self-guided exercise at your own pace whenever helpful.'}
+                          </p>
+                          {cp.carePackageWalkInInfo && (
+                            <div className="cdk-care-package-walkin">
+                              <strong>Offline / Walk-In Option:</strong> {cp.carePackageWalkInInfo}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="cdk-care-package-dismiss"
+                          onClick={() => handleDismissCarePackage(cp.sessionId)}
+                          title="Dismiss note"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                      <div className="cdk-care-package-actions">
+                        {matchedEx && (
+                          <button
+                            type="button"
+                            className="cdk-btn-primary"
+                            onClick={() => openExercise(matchedEx)}
+                          >
+                            Start {cp.carePackageExerciseTitle || matchedEx.title}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="cdk-btn-outline"
+                          onClick={() => handleSwitchTab('resources')}
+                        >
+                          View Support Directory
+                        </button>
+                        <button
+                          type="button"
+                          className="cdk-btn-outline"
+                          onClick={() => navigate(`/anon-chat?session=${encodeURIComponent(cp.sessionId)}`)}
+                        >
+                          View Full Note
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+              {/* Expandable Student Comfort Preferences */}
+              {prefsOpen && (
+                <div className="cdk-drawer-panel" role="region" aria-label="Comfort preferences">
+                  <div className="cdk-pref-grid">
+                    <div className="cdk-pref-block">
+                      <span className="cdk-pref-label">Breathing Pace</span>
+                      <div className="cdk-pace-options">
+                        {[
+                          { id: 'GENTLE', label: 'Gentle (shorter)' },
+                          { id: 'STANDARD', label: 'Standard' },
+                          { id: 'SLOW', label: 'Slow (deeper exhale)' }
+                        ].map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`cdk-choice-btn ${kitPreferences.preferredPace === p.id ? 'active' : ''}`}
+                            onClick={() => handleUpdatePreference({ preferredPace: p.id })}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="cdk-pref-block">
+                      <span className="cdk-pref-label">Preferred Modality</span>
+                      <select
+                        className="cdk-clean-select"
+                        value={kitPreferences.preferredModality}
+                        onChange={(e) => handleUpdatePreference({ preferredModality: e.target.value })}
+                      >
+                        <option value="ANY">No preference (match automatically)</option>
+                        <option value="BREATHING">Breathing Pacer</option>
+                        <option value="GROUNDING">Sensory Grounding</option>
+                        <option value="MUSCLE">Muscle Relaxation</option>
+                        <option value="JOURNAL">Reflective Journal</option>
+                        <option value="AFFIRMATION">Affirmation Prompts</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <label className="cdk-comfort-check">
+                    <input
+                      type="checkbox"
+                      checked={kitPreferences.skipBreathHold}
+                      onChange={(e) => handleUpdatePreference({ skipBreathHold: e.target.checked })}
+                    />
+                    <span>
+                      Skip breath-hold phases during breathing exercises (recommended if holding your breath feels uncomfortable).
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {/* Expandable Private Journal Reflections */}
+              {journalDrawerOpen && (
+                <div className="cdk-drawer-panel" role="region" aria-label="Private journal entries">
+                  <div className="cdk-privacy-line">
+                    Confidentiality notice: journal reflections are stored strictly under your account. Counseling staff and peers cannot view them, and you may erase any entry permanently.
+                  </div>
+
+                  {journalHistory.length === 0 ? (
+                    <div className="cdk-empty-inline">
+                      No saved reflections yet. Open a Reflective Journal exercise below to record private notes.
+                    </div>
+                  ) : (
+                    <div className="cdk-journal-list">
+                      {journalHistory.map((item) => (
+                        <div key={item.id} className="cdk-journal-item">
+                          <div className="cdk-journal-item-top">
+                            <span className="cdk-journal-item-title">
+                              {item.exerciseTitle || 'Reflective Journal'} · {getTimeAgo(item.createdAt)}
+                            </span>
+                            <button
+                              type="button"
+                              className="cdk-text-danger"
+                              onClick={() => handleDeleteJournalItem(item.id)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                          <div className="cdk-journal-item-lines">
+                            {Array.isArray(item.entries) && item.entries.map((line, idx) => (
+                              <div key={idx} className="cdk-journal-line">
+                                <span className="cdk-journal-prompt">{idx + 1}. {line.prompt}:</span>{' '}
+                                <span className="cdk-journal-response">{line.response}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Filter Tabs (Underline Text Only, Zero Capsules) */}
+              <div className="cdk-filter-tabs" role="tablist" aria-label="Filter Calm-Down exercises">
+                {[
+                  { id: 'ALL', label: `All (${kitExercises.length})` },
+                  { id: 'MATCHED', label: `Matched to ${selectedEmotion} (${kitExercises.filter(isContextualMatch).length})` },
+                  { id: 'SAVED', label: `Saved (${(kitPreferences.pinnedExerciseCodes || []).length})` },
+                  { id: 'BREATHING', label: 'Breathing' },
+                  { id: 'GROUNDING', label: 'Grounding' },
+                  { id: 'MUSCLE', label: 'Muscle' },
+                  { id: 'JOURNAL', label: 'Journal' },
+                  { id: 'AFFIRMATION', label: 'Affirmations' }
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={kitFilter === f.id}
+                    className={`cdk-filter-tab ${kitFilter === f.id ? 'active' : ''}`}
+                    onClick={() => setKitFilter(f.id)}
+                  >
+                    {f.label}
+                  </button>
+                ))}
               </div>
-              <div className="kit-card" data-kit="muscle" onClick={() => openKit('muscle')}>
-                <div className="kit-icon muscle"><i className="fas fa-child-reaching"></i></div>
-                <h4>Muscle Relaxation</h4>
-                <p>Tighten and relax your body to let go of stress</p>
-              </div>
-              <div className="kit-card" data-kit="journal" onClick={() => openKit('journal')}>
-                <div className="kit-icon journal"><i className="fas fa-pen-fancy"></i></div>
-                <h4>3 Good Things Journal</h4>
-                <p>Write 3 small things you are thankful for today</p>
-              </div>
+
+              {/* Dynamic Exercises Grid */}
+              {kitLoading && kitExercises.length === 0 ? (
+                <div className="cdk-empty-state">Loading interventions...</div>
+              ) : displayedExercises.length === 0 ? (
+                <div className="cdk-empty-state">
+                  No exercises match this filter yet. Switch to All to view the full Calm-Down Kit.
+                </div>
+              ) : (
+                <div className="kit-grid">
+                  {displayedExercises.map((ex) => {
+                    const phases = ex.modality === 'BREATHING'
+                      ? buildBreathingPhases(ex, kitPreferences.preferredPace, kitPreferences.skipBreathHold)
+                      : [];
+                    const specLine = ex.modality === 'BREATHING'
+                      ? `${phases.map((p) => `${p.duration}s ${p.name.toLowerCase()}`).join(' / ')} · ${ex.recommendedCycles || 4} cycles`
+                      : `${Array.isArray(ex.steps) ? ex.steps.length : 0} guided ${ex.modality === 'JOURNAL' || ex.modality === 'AFFIRMATION' ? 'prompts' : 'steps'}`;
+
+                    return (
+                      <div
+                        key={ex.exerciseCode || ex.id}
+                        className="kit-card"
+                        onClick={() => openExercise(ex)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openExercise(ex);
+                          }
+                        }}
+                      >
+                        <div className="kit-card-eyebrow-row">
+                          <div className="kit-card-meta">
+                            <span>{KIT_MODALITY_LABELS[ex.modality] || ex.modality}</span>
+                            <span className="cdk-sep">·</span>
+                            <span>Intensity {ex.minEnergy}–{ex.maxEnergy}</span>
+                            {ex.matched && (
+                              <>
+                                <span className="cdk-sep">·</span>
+                                <span className="kit-meta-strong">Matched</span>
+                              </>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className={`kit-pin-btn ${ex.pinned ? 'pinned' : ''}`}
+                            onClick={(e) => handleTogglePinExercise(e, ex.exerciseCode)}
+                            title={ex.pinned ? 'Remove from saved kit' : 'Save to your kit'}
+                          >
+                            <i className={`${ex.pinned ? 'fas' : 'far'} fa-bookmark`}></i>
+                            <span>{ex.pinned ? 'Saved' : 'Save'}</span>
+                          </button>
+                        </div>
+
+                        <div className="kit-card-title-line">
+                          <i className={`${ex.icon || 'fas fa-spa'} kit-bare-icon`}></i>
+                          <h4>{ex.title}</h4>
+                        </div>
+
+                        <p className="kit-card-sub">{ex.subtitle}</p>
+
+                        <div className="kit-card-footer">
+                          <span className="kit-card-spec">{specLine}</span>
+                          <span className="kit-card-cta">Begin →</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1252,7 +1953,7 @@ export default function RantBoard() {
             <div className="resources-browser-card">
               <h2><i className="fas fa-hand-holding-heart"></i> Wellness Resources</h2>
               <p className="resources-subtitle">Support resources available to you: hotlines, campus services, and professional support.</p>
-              
+
               {resourcesLoading ? (
                 <div id="studentResourceEmpty" style={{ textAlign: 'center', padding: '2rem', color: '#728590' }}>
                   <i className="fas fa-spinner fa-spin" style={{ fontSize: '1.5rem' }}></i>
@@ -1288,241 +1989,335 @@ export default function RantBoard() {
       </div>
 
       {/* ══════════════════════════════════════════════ */}
-      {/* CALM-DOWN KIT MODAL */}
-      {/* ══════════════════════════════════════════════ */}
-      {/* ══════════════════════════════════════════════ */}
       {/* CALM-DOWN KIT MODAL (Portaled to root) */}
       {/* ══════════════════════════════════════════════ */}
-      {kitModalOpen && activeKit && createPortal(
-        <div 
-          className="kit-modal-overlay active" 
+      {kitModalOpen && activeExercise && createPortal(
+        <div
+          className="kit-modal-overlay active"
           id="kitModalOverlay"
           onClick={(e) => {
-            if (e.target.id === 'kitModalOverlay') closeKit();
+            if (e.target.id === 'kitModalOverlay') closeKit(false);
           }}
         >
           <div className="kit-modal" id="kitModal" role="dialog" aria-modal="true" aria-labelledby="kitModalTitle">
             <div className="kit-modal-header">
               <div className="kit-modal-header-info">
-                <div className={`kit-modal-badge ${activeKit}`} id="kitModalBadge">
-                  <i className={
-                    activeKit === 'breathing' ? 'fas fa-wind' :
-                    activeKit === 'grounding' ? 'fas fa-hand' :
-                    activeKit === 'muscle' ? 'fas fa-child-reaching' : 'fas fa-pen-fancy'
-                  } id="kitModalIcon"></i>
-                </div>
+                <i className={`${activeExercise.icon || 'fas fa-spa'} kit-modal-bare-icon`} id="kitModalIcon"></i>
                 <div>
-                  <h3 id="kitModalTitle">
-                    {activeKit === 'breathing' && 'Slow Box Breathing (4-4-4-4)'}
-                    {activeKit === 'grounding' && '5-4-3-2-1 Sensory Grounding'}
-                    {activeKit === 'muscle' && 'Muscle Relaxation'}
-                    {activeKit === 'journal' && '3 Good Things Journal'}
-                  </h3>
-                  <p id="kitModalSubtitle">
-                    {activeKit === 'breathing' && 'Slow down your breathing to help your mind and body relax.'}
-                    {activeKit === 'grounding' && 'Pause and notice the simple things around you right now.'}
-                    {activeKit === 'muscle' && 'Tighten and then relax your muscles to let go of body stress.'}
-                    {activeKit === 'journal' && 'Take a quiet moment to write down 3 good things in your day.'}
-                  </p>
+                  <h3 id="kitModalTitle">{activeExercise.title}</h3>
+                  <p id="kitModalSubtitle">{activeExercise.subtitle}</p>
                 </div>
               </div>
-              <button className="kit-modal-close" onClick={closeKit} aria-label="Close exercise">
+              <button className="kit-modal-close" onClick={() => closeKit(false)} aria-label="Close exercise">
                 <i className="fas fa-xmark"></i>
               </button>
             </div>
 
             <div className="kit-modal-body" id="kitModalBody">
-              {/* 1. Box Breathing UI */}
-              {activeKit === 'breathing' && (
-                <div className="breathing-content-box">
-                  <div className="breathing-sphere-wrap">
-                    <div className="breathing-ring-outer"></div>
-                    <div className={`breathing-sphere ${BOX_BREATHING_DATA[kitStep].phaseClass}`} id="breathingSphere">
-                      <span className="breathing-count" id="breathingCount">{kitCountdown}</span>
-                      <span className="breathing-label" id="breathingSphereLabel">{BOX_BREATHING_DATA[kitStep].sphereText}</span>
+              {/* 1. Dynamic Breathing Pacer UI */}
+              {activeExercise.modality === 'BREATHING' && activeBreathingPhases.length > 0 && (() => {
+                const currentPhase = activeBreathingPhases[kitStep] || activeBreathingPhases[0];
+                return (
+                  <div className="breathing-content-box">
+                    <div className="breathing-sphere-wrap">
+                      <div className="breathing-ring-outer"></div>
+                      <div className={`breathing-sphere ${currentPhase.phaseClass}`} id="breathingSphere">
+                        <span className="breathing-count" id="breathingCount">{kitCountdown}</span>
+                        <span className="breathing-label" id="breathingSphereLabel">{currentPhase.sphereText}</span>
+                      </div>
                     </div>
-                  </div>
-                  <div className="kit-phase-instruction" id="breathingPhaseName">{BOX_BREATHING_DATA[kitStep].name}</div>
-                  <div className="kit-phase-sub" id="breathingPhaseSub">{BOX_BREATHING_DATA[kitStep].sub}</div>
-                  <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.65rem' }}>
-                    <span style={{ background: '#F4F7F7', color: '#243E4C', border: '1px solid #E1E8EB', padding: '0.25rem 0.85rem', borderRadius: '0.4rem', fontSize: '0.78rem', fontWeight: 700 }} id="breathingCycleCounter">
-                      Cycle {breathingCycle}
-                    </span>
-                  </div>
-                  <div className="box-phases-bar">
-                    <button
-                      type="button"
-                      className={`box-phase-chip ${kitStep === 0 ? 'active' : ''}`}
-                      onClick={() => handleSelectBreathingPhase(0)}
-                    >
-                      Inhale 4s
-                    </button>
-                    <button
-                      type="button"
-                      className={`box-phase-chip ${kitStep === 1 ? 'active' : ''}`}
-                      onClick={() => handleSelectBreathingPhase(1)}
-                    >
-                      Hold 4s
-                    </button>
-                    <button
-                      type="button"
-                      className={`box-phase-chip ${kitStep === 2 ? 'active' : ''}`}
-                      onClick={() => handleSelectBreathingPhase(2)}
-                    >
-                      Exhale 4s
-                    </button>
-                    <button
-                      type="button"
-                      className={`box-phase-chip ${kitStep === 3 ? 'active' : ''}`}
-                      onClick={() => handleSelectBreathingPhase(3)}
-                    >
-                      Hold 4s
-                    </button>
-                  </div>
-                </div>
-              )}
 
-              {/* 2. 5-4-3-2-1 Sensory Grounding UI */}
-              {activeKit === 'grounding' && (
-                <div className="grounding-content-box">
-                  <div className="grounding-step-tabs" role="tablist" aria-label="Grounding senses">
-                    {GROUNDING_DATA.map((d, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        className={`grounding-step-tab ${idx === kitStep ? 'active' : idx < kitStep ? 'completed' : ''}`}
-                        onClick={() => setKitStep(idx)}
-                        aria-label={`Step ${idx + 1}: ${d.prompt}`}
-                      >
-                        <span className="grounding-tab-count">{d.count}</span>
-                        <span className="grounding-tab-sense">{d.sense}</span>
-                      </button>
-                    ))}
-                  </div>
+                    <div className="kit-phase-instruction" id="breathingPhaseName">{currentPhase.name}</div>
+                    <div className="kit-phase-sub" id="breathingPhaseSub">{currentPhase.sub}</div>
 
-                  <div className="grounding-header-box">
-                    <div className="grounding-header-icon">
-                      <i className={GROUNDING_DATA[kitStep].icon}></i>
+                    <div className="cdk-cycle-line" id="breathingCycleCounter">
+                      Cycle {breathingCycle} of {activeExercise.recommendedCycles || 4} · Pace: {kitPreferences.preferredPace.toLowerCase()}
                     </div>
-                    <h4 className="grounding-header-title">{GROUNDING_DATA[kitStep].prompt}</h4>
-                    <p className="grounding-header-desc">{GROUNDING_DATA[kitStep].desc}</p>
-                  </div>
 
-                  <div className="grounding-items-list">
-                    {GROUNDING_DATA[kitStep].items.map((itemText, i) => {
-                      const key = `${kitStep}-${i}`;
-                      const isChecked = Boolean(groundingChecks[key]);
-
-                      return (
-                        <div
-                          key={i}
-                          className={`grounding-item-card ${isChecked ? 'checked' : ''}`}
-                          onClick={() => setGroundingChecks((prev) => ({ ...prev, [key]: !prev[key] }))}
-                          role="checkbox"
-                          aria-checked={isChecked}
-                          tabIndex={0}
+                    <div className="box-phases-bar" style={{ gridTemplateColumns: `repeat(${activeBreathingPhases.length}, 1fr)` }}>
+                      {activeBreathingPhases.map((phase, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          className={`box-phase-chip ${kitStep === idx ? 'active' : ''}`}
+                          onClick={() => handleSelectBreathingPhase(idx)}
                         >
-                          <i className={isChecked ? 'fas fa-circle-check' : 'far fa-circle'}></i>
-                          <span>{itemText}</span>
+                          {phase.name} {phase.duration}s
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Inline Trauma-Informed Comfort Controls */}
+                    <div className="cdk-modal-inline-prefs">
+                      <div className="cdk-inline-pace-group">
+                        <span>Pace:</span>
+                        {['GENTLE', 'STANDARD', 'SLOW'].map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            className={`cdk-inline-link ${kitPreferences.preferredPace === p ? 'active' : ''}`}
+                            onClick={() => handleUpdatePreference({ preferredPace: p })}
+                          >
+                            {p.charAt(0) + p.slice(1).toLowerCase()}
+                          </button>
+                        ))}
+                      </div>
+                      {activeExercise.allowSkipHold !== false && (
+                        <label className="cdk-inline-skip-hold">
+                          <input
+                            type="checkbox"
+                            checked={kitPreferences.skipBreathHold}
+                            onChange={(e) => handleUpdatePreference({ skipBreathHold: e.target.checked })}
+                          />
+                          <span>Skip hold phases</span>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* 2. Dynamic Sensory Grounding UI */}
+              {activeExercise.modality === 'GROUNDING' && (() => {
+                const steps = Array.isArray(activeExercise.steps) && activeExercise.steps.length > 0
+                  ? activeExercise.steps
+                  : FALLBACK_EXERCISES[0].steps;
+                const current = steps[kitStep] || steps[0];
+                const items = Array.isArray(current.items) ? current.items : [];
+
+                return (
+                  <div className="grounding-content-box">
+                    <div className="grounding-step-tabs" role="tablist" aria-label="Grounding steps">
+                      {steps.map((d, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          className={`grounding-step-tab ${idx === kitStep ? 'active' : idx < kitStep ? 'completed' : ''}`}
+                          onClick={() => setKitStep(idx)}
+                          aria-label={`Step ${idx + 1}: ${d.prompt}`}
+                        >
+                          <span className="grounding-tab-count">{d.count}</span>
+                          <span className="grounding-tab-sense">{d.sense}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grounding-header-box">
+                      <h4 className="grounding-header-title">{current.prompt}</h4>
+                      <p className="grounding-header-desc">{current.desc || current.instruction}</p>
+                    </div>
+
+                    <div className="grounding-items-list">
+                      {items.map((itemText, i) => {
+                        const key = `${kitStep}-${i}`;
+                        const isChecked = Boolean(groundingChecks[key]);
+
+                        return (
+                          <div
+                            key={i}
+                            className={`grounding-item-card ${isChecked ? 'checked' : ''}`}
+                            onClick={() => setGroundingChecks((prev) => ({ ...prev, [key]: !prev[key] }))}
+                            role="checkbox"
+                            aria-checked={isChecked}
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setGroundingChecks((prev) => ({ ...prev, [key]: !prev[key] }));
+                              }
+                            }}
+                          >
+                            <i className={isChecked ? 'fas fa-check' : 'far fa-square'}></i>
+                            <span>{itemText}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* 3. Dynamic Progressive Muscle Relaxation UI */}
+              {activeExercise.modality === 'MUSCLE' && (() => {
+                const steps = Array.isArray(activeExercise.steps) && activeExercise.steps.length > 0
+                  ? activeExercise.steps
+                  : FALLBACK_EXERCISES[2].steps;
+                const current = steps[kitStep] || steps[0];
+
+                return (
+                  <div className="pmr-content-box">
+                    <div className="pmr-step-tabs" role="tablist" aria-label="Muscle relaxation steps">
+                      {steps.map((d, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          className={`pmr-step-tab ${idx === kitStep ? 'active' : idx < kitStep ? 'completed' : ''}`}
+                          onClick={() => setKitStep(idx)}
+                          aria-label={`Step ${idx + 1}: ${d.target}`}
+                        >
+                          {idx + 1}
+                        </button>
+                      ))}
+                    </div>
+
+                    <h4 className="pmr-step-title">
+                      Step {kitStep + 1} of {steps.length}: {current.target}
+                    </h4>
+
+                    <div className="pmr-tense-card">
+                      <strong>Gentle Tension ({current.tenseSeconds || 5}s):</strong> {current.tenseTip}
+                    </div>
+
+                    <div className="pmr-release-card">
+                      <strong>Complete Release ({current.releaseSeconds || 10}s):</strong> {current.releaseTip}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* 4. Dynamic Private Reflective Journal UI */}
+              {activeExercise.modality === 'JOURNAL' && (() => {
+                const steps = Array.isArray(activeExercise.steps) && activeExercise.steps.length > 0
+                  ? activeExercise.steps
+                  : FALLBACK_EXERCISES[3].steps;
+
+                return (
+                  <div className="journal-content-box">
+                    <p className="journal-intro-text">
+                      Private reflection: entries saved here belong solely to your account and are never visible to counseling staff or peers.
+                    </p>
+
+                    <div className="journal-inputs-group">
+                      {steps.map((s, idx) => (
+                        <div key={idx} className="cdk-journal-field-block">
+                          <label className="cdk-journal-field-label" htmlFor={`journalField-${idx}`}>
+                            {idx + 1}. {s.prompt}
+                          </label>
+                          <div className="journal-input-wrap">
+                            <input
+                              id={`journalField-${idx}`}
+                              type="text"
+                              className="journal-text-input"
+                              placeholder={s.placeholder || 'Write a brief private note...'}
+                              value={journalInputs[idx] || ''}
+                              onChange={(e) => setJournalInputs((prev) => ({ ...prev, [idx]: e.target.value }))}
+                            />
+                          </div>
                         </div>
-                      );
-                    })}
+                      ))}
+                    </div>
+
+                    {journalSavedResult && (
+                      <div className="journal-saved-alert">
+                        <div>{journalSavedResult.message || activeExercise.completionMessage}</div>
+                        {journalSavedResult.supportNotice && (
+                          <div className="cdk-support-followup">
+                            If things feel overwhelming right now, confidential support is available via{' '}
+                            <Link to="/anon-chat" onClick={() => closeKit(true)}>Anonymous Chat</Link>
+                            {Array.isArray(journalSavedResult.supportResources) && journalSavedResult.supportResources[0] && (
+                              <> or {journalSavedResult.supportResources[0].label} ({journalSavedResult.supportResources[0].value})</>
+                            )}.
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
+                );
+              })()}
+
+              {/* 5. Dynamic Grounded Affirmations & Self-Check UI */}
+              {activeExercise.modality === 'AFFIRMATION' && (() => {
+                const steps = Array.isArray(activeExercise.steps) && activeExercise.steps.length > 0
+                  ? activeExercise.steps
+                  : FALLBACK_EXERCISES[4].steps;
+                const current = steps[kitStep] || steps[0];
+
+                return (
+                  <div className="cdk-affirmation-box">
+                    <div className="pmr-step-tabs" role="tablist" aria-label="Reflection prompts">
+                      {steps.map((_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          className={`pmr-step-tab ${idx === kitStep ? 'active' : idx < kitStep ? 'completed' : ''}`}
+                          onClick={() => {
+                            setKitStep(idx);
+                            setAffirmationNote('');
+                          }}
+                        >
+                          {idx + 1}
+                        </button>
+                      ))}
+                    </div>
+
+                    <blockquote className="cdk-affirmation-quote">
+                      “{current.quote}”
+                    </blockquote>
+
+                    {current.prompt && (
+                      <div className="cdk-affirmation-prompt-wrap">
+                        <label htmlFor="affirmationScratch" className="cdk-journal-field-label">
+                          Self-check: {current.prompt}
+                        </label>
+                        <div className="journal-input-wrap">
+                          <input
+                            id="affirmationScratch"
+                            type="text"
+                            className="journal-text-input"
+                            placeholder="Optional quiet reflection (not stored)..."
+                            value={affirmationNote}
+                            onChange={(e) => setAffirmationNote(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Non-Intrusive Session Check-In (Optional Autonomy) */}
+              <div className="cdk-feedback-bar">
+                <span className="cdk-feedback-label">How do you feel right now?</span>
+                <div className="cdk-feedback-actions">
+                  {[
+                    { id: 'better', label: 'Steadier' },
+                    { id: 'same', label: 'About the same' },
+                    { id: 'worse', label: 'Still heavy' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`cdk-inline-link ${sessionFeedback === opt.id ? 'active' : ''}`}
+                      onClick={() => recordExerciseCompletion(opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
-              )}
-
-              {/* 3. Progressive Muscle Relaxation UI */}
-              {activeKit === 'muscle' && (
-                <div className="pmr-content-box">
-                  <div className="pmr-step-tabs" role="tablist" aria-label="Muscle steps">
-                    {PMR_DATA.map((d, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        className={`pmr-step-tab ${idx === kitStep ? 'active' : idx < kitStep ? 'completed' : ''}`}
-                        onClick={() => setKitStep(idx)}
-                        aria-label={`Step ${idx + 1}: ${d.target}`}
-                      >
-                        {idx + 1}
-                      </button>
-                    ))}
+                {sessionFeedback === 'worse' && (
+                  <div className="cdk-support-followup">
+                    You do not have to carry heavy moments alone. You can connect with a counselor in{' '}
+                    <Link to="/anon-chat" onClick={() => closeKit(true)}>Anonymous Chat</Link> or browse{' '}
+                    <button
+                      type="button"
+                      className="cdk-inline-link active"
+                      onClick={() => {
+                        closeKit(true);
+                        handleSwitchTab('resources');
+                      }}
+                    >
+                      Support Resources
+                    </button>.
                   </div>
-
-                  <div className="pmr-icon-wrap">
-                    <i className={`fas ${PMR_DATA[kitStep].icon}`}></i>
-                  </div>
-                  <h4 className="pmr-step-title">
-                    Step {kitStep + 1} of {PMR_DATA.length}: {PMR_DATA[kitStep].target}
-                  </h4>
-                  
-                  <div className="pmr-tense-card">
-                    <strong>Squeeze (5s):</strong> {PMR_DATA[kitStep].tenseTip}
-                  </div>
-
-                  <div className="pmr-release-card">
-                    <strong>Relax (10s):</strong> {PMR_DATA[kitStep].releaseTip}
-                  </div>
-                </div>
-              )}
-
-              {/* 4. 3 Good Things Journal UI */}
-              {activeKit === 'journal' && (
-                <div className="journal-content-box">
-                  <p className="journal-intro-text">
-                    Take a slow breath. Write down 3 small things that made you smile or feel thankful today:
-                  </p>
-
-                  <div className="journal-inputs-group">
-                    <div className="journal-input-wrap">
-                      <span className="journal-input-num">1</span>
-                      <input
-                        type="text"
-                        className="journal-text-input"
-                        placeholder="A kind person, sweet moment, or someone who helped..."
-                        value={journalEntries.one}
-                        onChange={(e) => setJournalEntries({ ...journalEntries, one: e.target.value })}
-                        aria-label="Good thing 1"
-                      />
-                    </div>
-                    <div className="journal-input-wrap">
-                      <span className="journal-input-num">2</span>
-                      <input
-                        type="text"
-                        className="journal-text-input"
-                        placeholder="Something nice you saw, heard, or tasted today..."
-                        value={journalEntries.two}
-                        onChange={(e) => setJournalEntries({ ...journalEntries, two: e.target.value })}
-                        aria-label="Good thing 2"
-                      />
-                    </div>
-                    <div className="journal-input-wrap">
-                      <span className="journal-input-num">3</span>
-                      <input
-                        type="text"
-                        className="journal-text-input"
-                        placeholder="Something you did well, or a kind thought for yourself..."
-                        value={journalEntries.three}
-                        onChange={(e) => setJournalEntries({ ...journalEntries, three: e.target.value })}
-                        aria-label="Good thing 3"
-                      />
-                    </div>
-                  </div>
-
-                  {journalSaved && (
-                    <div className="journal-saved-alert">
-                      <i className="fas fa-circle-check"></i>
-                      <span>Saved! You did a great job taking this quiet moment for yourself.</span>
-                    </div>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             <div className="kit-modal-footer" id="kitModalFooter">
-              {activeKit === 'breathing' && (
+              {activeExercise.modality === 'BREATHING' && (
                 <>
-                  <button type="button" className="btn-kit-secondary" onClick={closeKit}>
-                    Finished
+                  <button type="button" className="btn-kit-secondary" onClick={() => closeKit(true)}>
+                    Finish
                   </button>
                   <button type="button" className="btn-kit-primary" onClick={() => setIsKitPaused(!isKitPaused)}>
                     {isKitPaused ? 'Resume' : 'Pause'}
@@ -1530,56 +2325,52 @@ export default function RantBoard() {
                 </>
               )}
 
-              {activeKit === 'grounding' && (
-                <>
-                  <button type="button" className="btn-kit-secondary" onClick={closeKit}>
-                    Close
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-kit-primary"
-                    onClick={() => {
-                      if (kitStep < GROUNDING_DATA.length - 1) setKitStep(kitStep + 1);
-                      else closeKit();
-                    }}
-                  >
-                    {kitStep < GROUNDING_DATA.length - 1 ? 'Next Step →' : 'Finish'}
-                  </button>
-                </>
-              )}
+              {(activeExercise.modality === 'GROUNDING' || activeExercise.modality === 'MUSCLE' || activeExercise.modality === 'AFFIRMATION') && (() => {
+                const totalSteps = Array.isArray(activeExercise.steps) && activeExercise.steps.length > 0
+                  ? activeExercise.steps.length
+                  : 5;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-kit-secondary"
+                      onClick={() => {
+                        if (kitStep > 0) setKitStep(kitStep - 1);
+                        else closeKit(false);
+                      }}
+                    >
+                      {kitStep > 0 ? 'Previous' : 'Close'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-kit-primary"
+                      onClick={() => {
+                        if (kitStep < totalSteps - 1) {
+                          setKitStep(kitStep + 1);
+                          setAffirmationNote('');
+                        } else {
+                          closeKit(true);
+                        }
+                      }}
+                    >
+                      {kitStep < totalSteps - 1 ? 'Next Step →' : 'Complete'}
+                    </button>
+                  </>
+                );
+              })()}
 
-              {activeKit === 'muscle' && (
+              {activeExercise.modality === 'JOURNAL' && (
                 <>
-                  <button type="button" className="btn-kit-secondary" onClick={closeKit}>
+                  <button type="button" className="btn-kit-secondary" onClick={() => closeKit(Boolean(journalSavedResult))}>
                     Close
                   </button>
                   <button
                     type="button"
                     className="btn-kit-primary"
-                    onClick={() => {
-                      if (kitStep < PMR_DATA.length - 1) setKitStep(kitStep + 1);
-                      else closeKit();
-                    }}
+                    disabled={journalSaving}
+                    onClick={handleSaveJournal}
                   >
-                    {kitStep < PMR_DATA.length - 1 ? 'Next Step →' : 'Finish'}
-                  </button>
-                </>
-              )}
-
-              {activeKit === 'journal' && (
-                <>
-                  <button type="button" className="btn-kit-secondary" onClick={closeKit}>
-                    Close
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-kit-primary"
-                    onClick={() => {
-                      setJournalSaved(true);
-                      setTimeout(() => closeKit(), 1500);
-                    }}
-                  >
-                    Save My 3 Things
+                    {journalSaving ? 'Saving...' : 'Save Private Reflection'}
                   </button>
                 </>
               )}

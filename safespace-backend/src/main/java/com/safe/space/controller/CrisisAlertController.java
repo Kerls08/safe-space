@@ -62,6 +62,18 @@ public class CrisisAlertController {
     }
 
     /**
+     * Get all unresolved alerts where counseling outreach was declined or routed to alternative care.
+     */
+    @GetMapping("/declined")
+    public ResponseEntity<?> getDeclinedAlerts(HttpServletRequest request) {
+        String role = (String) request.getAttribute("auth.role");
+        if (!isProfessionalOrAdmin(role))
+            return forbidden("Access denied.");
+
+        return ResponseEntity.ok(alertService.getDeclinedAlerts());
+    }
+
+    /**
      * Get all unresolved alerts (ACTIVE + ACKNOWLEDGED).
      */
     @GetMapping("/unresolved")
@@ -214,6 +226,26 @@ public class CrisisAlertController {
         boolean force = body != null && Boolean.parseBoolean(String.valueOf(body.getOrDefault("force", "false")));
 
         Map<String, Object> result = alertService.initiateChatFromAlert(alertId, username, professionalName, force);
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * Execute an alternative non-intrusive support pathway when a student declines live consultation:
+     * - CARE_PACKAGE: send one-way self-guided Calm-Down Kit recommendation + optional walk-in info
+     * - REASSIGN_COUNSELOR: transfer case to another Counseling Staff member
+     * - PASSIVE_MONITORING: place repeatedly declining non-lethal case under observational watch
+     */
+    @PostMapping("/{alertId}/alternative-care")
+    public ResponseEntity<?> applyAlternativeCare(
+            @PathVariable String alertId,
+            @RequestBody Map<String, Object> body,
+            HttpServletRequest request) {
+        String role = (String) request.getAttribute("auth.role");
+        String username = (String) request.getAttribute("auth.username");
+        if (!isProfessionalOrAdmin(role))
+            return forbidden("Access denied.");
+
+        Map<String, Object> result = alertService.applyAlternativeCare(alertId, username, body != null ? body : Map.of());
         return ResponseEntity.ok(result);
     }
 
